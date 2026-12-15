@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -166,8 +167,24 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private var webViewRef: WebView? = null
-    private var initialProxySynced = false
     private var hasRedirectedThisSession = false
+
+    init {
+        viewModelScope.launch {
+            val persisted = repository.settingsFlow.first()
+            val savedProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
+                ?: persisted.proxies.firstOrNull()
+            if (persisted.proxyEnabled && savedProxy != null) {
+                if (savedProxy.scheme == ProxyScheme.HTTPS) {
+                    ProxyNetworkEngine.checkExitIp(savedProxy)
+                }
+                val res = ProxyNetworkEngine.applyWebViewProxy(savedProxy, true)
+                if (res.success) {
+                    _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1, pageError = null) }
+                }
+            }
+        }
+    }
 
     fun attachWebView(webView: WebView) {
         webViewRef = webView
@@ -178,12 +195,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             desktopMode = state.desktopMode,
             softwareRenderMode = state.softwareRenderMode
         )
-        if (!initialProxySynced) {
-            initialProxySynced = true
-            viewModelScope.launch {
-                ProxyNetworkEngine.applyWebViewProxy(state.activeProxy, state.proxyEnabled)
-            }
-        }
     }
 
     fun onUrlInputChange(value: String) {

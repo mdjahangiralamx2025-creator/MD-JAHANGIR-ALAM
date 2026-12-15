@@ -540,20 +540,23 @@ fun MainBrowserScreen(
                                         color = TextSecondary,
                                         textAlign = TextAlign.Center
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                                    ) {
                                         Button(onClick = {
                                             viewModel.clearPageError()
                                             viewModel.reloadOrStop()
                                         }) {
-                                            Text("Retry")
+                                            Text("Retry", maxLines = 1, softWrap = false)
                                         }
                                         if (uiState.proxyEnabled) {
                                             OutlinedButton(onClick = { viewModel.disableProxyNow() }) {
-                                                Text("Proxy OFF")
+                                                Text("Proxy OFF", maxLines = 1, softWrap = false)
                                             }
                                         }
                                         OutlinedButton(onClick = { viewModel.goHome() }) {
-                                            Text("Instagram")
+                                            Text("Home", maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
