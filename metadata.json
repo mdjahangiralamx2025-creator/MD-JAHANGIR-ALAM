@@ -1,0 +1,6 @@
+{
+  "name": "JZ Pro",
+  "description": "Multi-session isolated browser with proxy routing, device profile rotation, cookie tools, and session sheet export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

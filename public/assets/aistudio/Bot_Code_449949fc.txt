@@ -1,0 +1,633 @@
+cat << 'EOF' > bot1.py
+import os
+import json
+import re
+import shutil
+import time
+import zipfile
+import html
+import random
+import string
+import uuid
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+import requests
+from requests.adapters import HTTPAdapter
+import urllib3
+import telebot
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+try:
+    import openpyxl
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+except ImportError:
+    os.system("pip install openpyxl")
+    import openpyxl
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+BOT_TOKEN = " "
+bot = telebot.TeleBot(BOT_TOKEN)
+
+CONFIG_FILE = "bot1_config.json"
+def load_cfg():
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f: return json.load(f)
+        except Exception: pass
+    return {"proxy": "", "default_photo": "default_image.jpg"}
+
+def save_cfg(cfg):
+    with open(CONFIG_FILE, "w") as f: json.dump(cfg, f, indent=2)
+
+bot1_config = load_cfg()
+user_state = {}
+
+USER_AGENTS_POOL = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+]
+
+def get_proxy_dict():
+    base_proxy = bot1_config.get("proxy", "").strip()
+    if not base_proxy:
+        return None
+    parts = base_proxy.split(":")
+    if len(parts) == 4:
+        host, port, user, pwd = parts[0], parts[1], parts[2], parts[3]
+        rand_sess = ''.join(random.choices(string.ascii_lowercase + string.digits, k=8))
+        user_clean = re.sub(r'-session-[a-zA-Z0-9]+', '', user)
+        if "-region-" not in user_clean: user_clean = f"{user_clean}-region-us"
+        new_user = f"{user_clean}-session-{rand_sess}"
+        url = f"http://{new_user}:{pwd}@{host}:{port}"
+        return {"http": url, "https": url}
+    elif "@" in base_proxy:
+        url = base_proxy if base_proxy.startswith("http") else f"http://{base_proxy}"
+        return {"http": url, "https": url}
+    return {"http": f"http://{base_proxy}", "https": f"http://{base_proxy}"}
+
+# ১০ হাজার অ্যাকাউন্টের জন্য মেমোরি-অপ্টিমাইজড এক্সেল স্টাইলার 🔥
+def style_sheet(ws, title, headers, rows, header_bg="1E3A8A"):
+    ws.title = title
+    ws.views.sheetView[0].showGridLines = True
+    ws.append(headers)
+    
+    h_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+    h_fill = PatternFill(start_color=header_bg, end_color=header_bg, fill_type="solid")
+
+    for col in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col)
+        cell.font = h_font
+        cell.fill = h_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    # ফাস্ট অ্যাপেন্ড (মেমোরি ও সিপিইউ বাঁচানোর জন্য)
+    for r_data in rows:
+        ws.append([str(x) if x is not None else "" for x in r_data])
+
+    for col in ws.columns:
+        col_letter = col[0].column_letter
+        ws.column_dimensions[col_letter].width = 20
+
+create_styled_excel = style_sheet
+create_styled_excel_file = style_sheet
+
+def extract_pure_cookies_and_credentials(raw_line):
+    line = raw_line.strip()
+    if not line: return None
+
+    u = ""
+    p = "pass"
+    two_fa = ""
+
+    if "||" in line:
+        front, back = line.split("||", 1)
+        if ":" in front:
+            f_parts = front.split(":")
+            if len(f_parts) >= 1: u = f_parts[0].strip()
+            if len(f_parts) >= 2: p = f_parts[1].strip()
+            if len(f_parts) >= 3:
+                cand_2fa = re.sub(r'[^A-Za-z2-7]', '', f_parts[2].strip().upper())
+                if 14 <= len(cand_2fa) <= 64: two_fa = cand_2fa
+        elif "|" in front:
+            f_parts = front.split("|")
+            if len(f_parts) >= 1: u = f_parts[0].strip()
+            if len(f_parts) >= 2: p = f_parts[1].strip()
+            if len(f_parts) >= 3:
+                cand_2fa = re.sub(r'[^A-Za-z2-7]', '', f_parts[2].strip().upper())
+                if 14 <= len(cand_2fa) <= 64: two_fa = cand_2fa
+    else:
+        parts = line.split('|')
+        if len(parts) >= 1 and not any(x in parts[0] for x in ["sessionid=", "android-", "instagram", "mid="]):
+            u = parts[0].strip()
+        if len(parts) >= 2 and not any(x in parts[1] for x in ["sessionid=", "android-", "instagram", "mid="]):
+            p = parts[1].strip()
+        if len(parts) >= 3:
+            cand_2fa = re.sub(r'[^A-Za-z2-7]', '', parts[2].strip().upper())
+            if 14 <= len(cand_2fa) <= 64 and not any(x in parts[2].lower() for x in ["sessionid=", "android-", "instagram", "mid=", "authorization="]):
+                two_fa = cand_2fa
+
+    sess_match = re.search(r'sessionid=([^\s;|]+)', line)
+    if not sess_match:
+        b64_m = re.search(r'Bearer\s+IGT[|:]2[|:]([a-zA-Z0-9_\-=]+)', line)
+        if b64_m:
+            try:
+                import base64
+                decoded = base64.b64decode(b64_m.group(1) + '==').decode('utf-8', errors='ignore')
+                sess_in_b64 = re.search(r'"sessionid"\s*:\s*"([^"]+)"', decoded)
+                if sess_in_b64: sess_match = sess_in_b64
+            except Exception: pass
+
+    if not sess_match: return None
+    raw_sessionid = sess_match.group(1).strip().strip('"').strip("'")
+
+    uid_m = re.search(r'(?:ds_user_id|IG-U-DS-USER-ID)=([^\s;|]+)', line, re.IGNORECASE)
+    ds_user_id = uid_m.group(1).strip() if uid_m else (re.match(r'^(\d+)', raw_sessionid).group(1) if re.match(r'^(\d+)', raw_sessionid) else "")
+
+    if not u or u == "user":
+        u = f"user_{ds_user_id}"
+
+    mid_m = re.search(r'(?:mid|X-MID)=([^\s;|]+)', line, re.IGNORECASE)
+    mid = mid_m.group(1).strip() if mid_m else ""
+
+    csrf_m = re.search(r'csrftoken=([^\s;|]+)', line)
+    csrf = csrf_m.group(1).strip() if csrf_m else ''.join(random.choices(string.ascii_letters + string.digits, k=32))
+
+    did_m = re.search(r'ig_did=([^\s;|]+)', line)
+    ig_did = did_m.group(1).strip() if did_m else "BC1D7414-6A88-404F-95B6-69E739395ED4"
+
+    datr_m = re.search(r'datr=([^\s;|]+)', line)
+    datr = datr_m.group(1).strip() if datr_m else ''.join(random.choices(string.ascii_letters + string.digits + "_-", k=24))
+
+    rur_m = re.search(r'(?:rur|IG-U-RUR)=([^\s;|]+)', line, re.IGNORECASE)
+    rur = rur_m.group(1).strip().replace('\\054', '%2C').replace(',', '%2C').strip('"') if rur_m else ""
+
+    cookie_parts = [
+        f"sessionid={raw_sessionid}",
+        f"ds_user_id={ds_user_id}",
+        f"mid={mid}",
+        f"ig_did={ig_did}",
+        f"datr={datr}",
+        f"csrftoken={csrf}"
+    ]
+    if rur: cookie_parts.append(f"rur={rur}")
+    clean_cookie_str = "; ".join(cookie_parts)
+
+    return {
+        "username": u,
+        "password": p,
+        "two_fa": two_fa,
+        "cookies": clean_cookie_str,
+        "sessionid": raw_sessionid,
+        "csrftoken": csrf,
+        "ds_user_id": ds_user_id,
+        "mid": mid,
+        "ig_did": ig_did,
+        "datr": datr,
+        "rur": rur
+    }
+
+def parse_raw_cookies_to_json_list(cookie_str):
+    cookie_list = []
+    items = re.split(r';\s*', cookie_str.strip())
+    for it in items:
+        if '=' in it:
+            k, v = it.split('=', 1)
+            k_clean = k.strip()
+            v_clean = v.strip().strip('"').strip("'")
+            if k_clean:
+                cookie_list.append({
+                    "domain": ".instagram.com",
+                    "name": k_clean,
+                    "value": v_clean,
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": k_clean.lower() in ["sessionid", "rur"]
+                })
+    return cookie_list
+
+def process_lzt_json_zip(accounts, chat_id, status_msg_id):
+    total = len(accounts)
+    print(f"\n[📦 LZT জিপ প্রসেসিং শুরু]: {total} টি অ্যাকাউন্ট A-Z সাজানো হচ্ছে...")
+    
+    temp_dir = os.path.abspath(f"lzt_json_temp_{chat_id}")
+    zip_path = os.path.abspath(f"LZT_JSON_Cookies_A-Z_{chat_id}.zip")
+    combos_txt_path = os.path.abspath(f"combos_A-Z_{chat_id}.txt")
+
+    if os.path.exists(temp_dir): shutil.rmtree(temp_dir, ignore_errors=True)
+    os.makedirs(temp_dir, exist_ok=True)
+
+    try:
+        accounts = sorted(accounts, key=lambda x: str(x.get("username", "")).lower())
+
+        combos_plain = []
+        combos_tap_to_copy = []
+
+        for i, acc in enumerate(accounts, start=1):
+            u = acc.get("username", f"user_{i}").strip()
+            p = acc.get("password", "pass").strip()
+            two_fa = acc.get("two_fa", "").strip()
+            c = acc.get("cookies", "")
+
+            if two_fa:
+                combo_file_line = f"{u}:{p}:{two_fa}"
+            else:
+                combo_file_line = f"{u}:{p}"
+            combos_plain.append(combo_file_line)
+
+            chat_combo_line = f"{u}:{p}"
+            safe_combo = html.escape(chat_combo_line)
+            combos_tap_to_copy.append(f"{i}. <code>{safe_combo}</code>")
+
+            json_cookies = parse_raw_cookies_to_json_list(c)
+
+            safe_u = re.sub(r'[\\/*?:"<>|]', '_', str(u)).strip() or f"user_{i}"
+            safe_p = re.sub(r'[\\/*?:"<>|]', '_', str(p)).strip() or "pass"
+
+            filename = f"{safe_u}----{safe_p}.json"
+            filepath = os.path.join(temp_dir, filename)
+
+            with open(filepath, "w", encoding="utf-8") as jf:
+                json.dump(json_cookies, jf, indent=2)
+
+        all_json_files = sorted(os.listdir(temp_dir))
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for file in all_json_files:
+                zf.write(os.path.join(temp_dir, file), file)
+
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+        with open(combos_txt_path, "w", encoding="utf-8") as cf:
+            cf.write("\n".join(combos_plain))
+
+        caption_text = (
+            f"🎉 <b>LZT JSON Cookies জিপ রেডি!</b>\n\n"
+            f"📦 মোট অ্যাকাউন্ট: <b>{total} টি</b>\n"
+            f"📁 ফরম্যাট: <b>Official JSON Cookie (.json)</b>\n"
+            f"🔤 সাজানো: <b>A থেকে Z ক্রমানুসারে</b>\n\n"
+            f"👉 LZT-এর <b>'Выбрать cookie файлы'</b> বাটনে সরাসরি আপলোড করুন।"
+        )
+
+        with open(zip_path, "rb") as zf_send:
+            bot.send_document(chat_id, zf_send, caption=caption_text, parse_mode="HTML")
+
+        time.sleep(1.0)
+        with open(combos_txt_path, "rb") as cf_send:
+            bot.send_document(
+                chat_id, cf_send, 
+                caption="📋 <b>সম্পূর্ণ A-Z টেক্সট ফাইল</b>\n(2FA থাকলে <code>user:pass:2FA</code> যুক্ত আছে)", 
+                parse_mode="HTML"
+            )
+
+        header_msg = "👇 <b>LZT বক্সে বসানোর জন্য A-Z ১-ট্যাপ কপি লিস্ট (All-Time User:Pass):</b>\n\n"
+        chunk = header_msg
+
+        for item in combos_tap_to_copy:
+            if len(chunk) + len(item) > 3800:
+                bot.send_message(chat_id, chunk, parse_mode="HTML")
+                time.sleep(1.0)
+                chunk = ""
+            chunk += item + "\n\n"
+
+        if chunk.strip():
+            bot.send_message(chat_id, chunk, parse_mode="HTML")
+
+        if os.path.exists(zip_path): os.remove(zip_path)
+        if os.path.exists(combos_txt_path): os.remove(combos_txt_path)
+        
+        try:
+            bot.delete_message(chat_id, status_msg_id)
+        except Exception: pass
+        
+        print("[✅ LZT জিপ ও কম্বো ডেলিভারি সম্পন্ন!]\n")
+
+    except Exception as e:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        bot.send_message(chat_id, f"❌ জিপ প্রসেসিং এরর: {e}")
+
+# ============================================================
+# ১৫টি প্যারালাল ওয়ার্কার দিয়ে টার্বো চেকার ইঞ্জিন (/check) 🔥
+# ============================================================
+
+def verify_cookie_status_reliable(acc_data):
+    session = requests.Session()
+    adapter = HTTPAdapter(pool_connections=1, pool_maxsize=1, max_retries=1)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+
+    proxies = get_proxy_dict()
+    if proxies: session.proxies = proxies
+
+    session.cookies.set("sessionid", acc_data["sessionid"], domain=".instagram.com")
+    if acc_data.get("ds_user_id"): session.cookies.set("ds_user_id", acc_data["ds_user_id"], domain=".instagram.com")
+    if acc_data.get("csrftoken"): session.cookies.set("csrftoken", acc_data["csrftoken"], domain=".instagram.com")
+    if acc_data.get("mid"): session.cookies.set("mid", acc_data["mid"], domain=".instagram.com")
+    if acc_data.get("ig_did"): session.cookies.set("ig_did", acc_data["ig_did"], domain=".instagram.com")
+    if acc_data.get("datr"): session.cookies.set("datr", acc_data["datr"], domain=".instagram.com")
+
+    headers = {
+        'User-Agent': random.choice(USER_AGENTS_POOL),
+        'Accept': 'application/json, text/plain, */*',
+        'X-CSRFToken': acc_data.get("csrftoken", ""),
+        'X-IG-App-ID': '936619743392459',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Referer': 'https://www.instagram.com/accounts/edit/',
+        'Connection': 'close'
+    }
+
+    try:
+        res = session.get('https://www.instagram.com/api/v1/accounts/edit/web_form_data/', headers=headers, timeout=12, allow_redirects=False, verify=False)
+        res_text = res.text.lower()
+
+        if res.status_code in [301, 302]:
+            loc = res.headers.get('Location', '').lower()
+            if 'challenge' in loc or 'checkpoint' in loc: return "CHECKPOINT", "Checkpoint / Human Verification"
+            if 'login' in loc: return "DEAD", "Session Expired / Logged Out"
+
+        if 'checkpoint_required' in res_text or 'challenge_required' in res_text:
+            return "CHECKPOINT", "Checkpoint Required"
+
+        if 'login_required' in res_text or 'user_has_logged_out' in res_text or res.status_code in [401, 403]:
+            return "DEAD", "Dead / Session Expired"
+
+        if res.status_code == 200:
+            try:
+                data = res.json()
+                if data.get("status") == "ok" and "form_data" in data:
+                    real_u = data["form_data"].get("username", acc_data["username"])
+                    return "LIVE", f"Live Account (@{real_u})"
+            except Exception: pass
+            return "LIVE", "Live Account"
+
+        return "DEAD", f"Dead (HTTP {res.status_code})"
+
+    except Exception as e:
+        return "DEAD", f"Net Error: {str(e)[:22]}"
+    finally:
+        session.close()
+
+def process_cookie_checking_fast(accounts, chat_id, status_msg_id):
+    total = len(accounts)
+    print(f"\n[⚡ 15 Workers চালু]: {total} টি অ্যাকাউন্ট ১৫টি সমান্তরাল থ্রেডে দ্রুত চেক হচ্ছে...")
+
+    live_rows = []
+    dead_rows = []
+    checkpoint_rows = []
+    checked_count = 0
+    lock = threading.Lock()
+    last_edit_time = 0
+
+    def check_worker(acc):
+        status, desc = verify_cookie_status_reliable(acc)
+        return acc, status, desc
+
+    # ১৫টি সমান্তরাল ওয়ার্কার থ্রেড 🔥
+    with ThreadPoolExecutor(max_workers=15) as executor:
+        futures = [executor.submit(check_worker, acc) for acc in accounts]
+        for future in as_completed(futures):
+            acc, status, desc = future.result()
+            now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            u = acc.get("username", "user")
+            p = acc.get("password", "pass")
+            tf = acc.get("two_fa", "")
+            c = acc.get("cookies", "")
+
+            row = [u, p, tf, c, desc, now_time]
+
+            with lock:
+                checked_count += 1
+                if status == "LIVE":
+                    live_rows.append(row)
+                elif status == "CHECKPOINT":
+                    checkpoint_rows.append(row)
+                else:
+                    dead_rows.append(row)
+
+                # টার্মাক্স কনসোলে প্রতি ৫০টিতে ক্লিন আপডেট
+                if checked_count % 50 == 0 or checked_count == total:
+                    print(f"  [⚡ 15 Workers]: চেক হয়েছে {checked_count}/{total} | 🟢 Live: {len(live_rows)} | 🔴 Dead: {len(dead_rows)} | 🟠 Checkpoint: {len(checkpoint_rows)}")
+
+                # টেলিগ্রামে প্রতি ৫ সেকেন্ড পর পর সেফ আপডেট (Flood Limit রোধে)
+                curr_time = time.time()
+                if (curr_time - last_edit_time >= 5.0) or (checked_count == total):
+                    last_edit_time = curr_time
+                    try:
+                        bot.edit_message_text(
+                            f"⚡ <b>১৫টি ওয়ার্কার দিয়ে দ্রুত চেকিং চলছে... [{checked_count}/{total}]</b>\n\n"
+                            f"🟢 লাইভ: <b>{len(live_rows)}</b> টি\n"
+                            f"🔴 ডেড: <b>{len(dead_rows)}</b> টি\n"
+                            f"🟠 ক্যাপচা: <b>{len(checkpoint_rows)}</b> টি",
+                            chat_id, status_msg_id, parse_mode="HTML"
+                        )
+                    except Exception: pass
+
+    # ৩টি সম্পূর্ণ আলাদা এক্সেল ফাইল তৈরি ও ডেলিভারি
+    try:
+        timestamp = datetime.now().strftime("%d_%b_%H%M")
+        
+        file_live = f"1_Live_Cookies_{timestamp}.xlsx"
+        file_dead = f"2_Dead_Cookies_{timestamp}.xlsx"
+        file_cp = f"3_Checkpoint_Cookies_{timestamp}.xlsx"
+
+        h_cols = ["Username", "Password", "2FA Key", "Clean Cookies", "Status / Details", "Checked At"]
+
+        wb1 = Workbook(); ws1 = wb1.active
+        style_sheet(ws1, "Live_Cookies", h_cols, live_rows, header_bg="065F46")
+        wb1.save(file_live)
+
+        wb2 = Workbook(); ws2 = wb2.active
+        style_sheet(ws2, "Dead_Cookies", h_cols, dead_rows, header_bg="991B1B")
+        wb2.save(file_dead)
+
+        wb3 = Workbook(); ws3 = wb3.active
+        style_sheet(ws3, "Checkpoint_Cookies", h_cols, checkpoint_rows, header_bg="C2410C")
+        wb3.save(file_cp)
+
+        report_summary = (
+            f"🎯 <b>১৫-ওয়ার্কার চেকিং সম্পূর্ণ ফলাফল!</b>\n\n"
+            f"📦 মোট চেক করা হয়েছে: <b>{total} টি</b>\n\n"
+            f"🟢 <b>১০০% লাইভ কুঁকি: {len(live_rows)} টি</b>\n"
+            f"🔴 <b>ডেড / লগআউট: {len(dead_rows)} টি</b>\n"
+            f"🟠 <b>ক্যাপচা / চেকপয়েন্ট: {len(checkpoint_rows)} টি</b>\n\n"
+            f"📁 নিচে আপনার প্রয়োজনীয় <b>৩টি আলাদা এক্সেল (.xlsx) ফাইল</b> দেওয়া হলো:"
+        )
+
+        time.sleep(1.0)
+        bot.send_message(chat_id, report_summary, parse_mode="HTML")
+
+        time.sleep(1.5)
+        with open(file_live, "rb") as f1:
+            bot.send_document(chat_id, f1, caption=f"🟢 ফাইল ১: লাইভ কুঁকি ({len(live_rows)}টি)")
+
+        if len(dead_rows) > 0:
+            time.sleep(1.5)
+            with open(file_dead, "rb") as f2:
+                bot.send_document(chat_id, f2, caption=f"🔴 ফাইল ২: ডেড কুঁকি ({len(dead_rows)}টি — মেম্বারদের দিয়ে রিপ্লেসমেন্ট নিন)")
+
+        if len(checkpoint_rows) > 0:
+            time.sleep(1.5)
+            with open(file_cp, "rb") as f3:
+                bot.send_document(chat_id, f3, caption=f"🟠 ফাইল ৩: চেকপয়েন্ট/ক্যাপচা ({len(checkpoint_rows)}টি)")
+
+        if os.path.exists(file_live): os.remove(file_live)
+        if os.path.exists(file_dead): os.remove(file_dead)
+        if os.path.exists(file_cp): os.remove(file_cp)
+        try: bot.delete_message(chat_id, status_msg_id)
+        except Exception: pass
+        print(f"[✅ সম্পূর্ণ {total}টি অ্যাকাউন্ট চেকিং সম্পন্ন ও ৩টি এক্সেল সেন্ড হয়েছে!]\n")
+
+    except Exception as err:
+        print(f"❌ এক্সেল এরর: {err}")
+        try:
+            bot.send_message(chat_id, f"❌ এক্সেল এরর: {err}")
+        except Exception: pass
+
+# ============================================================
+# পার্সিং ও ফাইল হ্যান্ডলার
+# ============================================================
+
+def parse_input_file_or_text(raw_text):
+    accounts = []
+    for line in raw_text.strip().split('\n'):
+        line = line.strip()
+        if not line: continue
+        if "sessionid=" in line or "Bearer IGT" in line or "mid=" in line:
+            acc = extract_pure_cookies_and_credentials(line)
+            if acc: accounts.append(acc)
+    return accounts
+
+def parse_excel_accounts(file_path):
+    accounts = []
+    try:
+        wb = openpyxl.load_workbook(file_path, data_only=True)
+        for sheet in wb.worksheets:
+            for row in sheet.iter_rows(values_only=True):
+                cells = [str(c).strip() for c in row if c is not None]
+                if not cells: continue
+                joined = "|".join(cells)
+                if "sessionid=" in joined or "Bearer IGT" in joined or "mid=" in joined:
+                    acc = extract_pure_cookies_and_credentials(joined)
+                    if acc: accounts.append(acc)
+    except Exception as e:
+        print(f"Excel parsing error: {e}")
+    return accounts
+
+# ============================================================
+# বটের হ্যান্ডলারসমূহ
+# ============================================================
+
+@bot.message_handler(commands=['start'])
+def send_welcome(message):
+    p_stat = "✅ চালু" if bot1_config.get("proxy") else "❌ অফ (লোকাল আইপি)"
+    welcome_text = (
+        f"👑 <b>১৫-ওয়ার্কার টার্বো LZT JSON & Anti-Flood Checker (bot1.py)!</b>\n\n"
+        f"🌐 <b>প্রক্সি স্ট্যাটাস:</b> {p_stat}\n\n"
+        f"⚡ <b>কমান্ড লিস্ট:</b>\n\n"
+        f"👉 <code>/check</code> - <b>১৫টি ওয়ার্কার দিয়ে সুপারফাস্ট কুঁকি চেকার (৩টি আলাদা এক্সেল ফাইল 🔥)</b>\n"
+        f"👉 <code>/lzt</code> - <b>LZT JSON জিপ ও A-Z ১-ট্যাপ কপি লিস্ট তৈরি</b>\n"
+        f"👉 <code>/set_proxy</code> - চিলি প্রক্সি সেট করা"
+    )
+    bot.reply_to(message, welcome_text, parse_mode="HTML")
+
+@bot.message_handler(commands=['check', 'checker'])
+def start_checker_cmd(message):
+    user_state[message.chat.id] = "WAITING_CHECK"
+    bot.reply_to(
+        message, 
+        "⚡ <b>১৫টি ওয়ার্কার যুক্ত টার্বো কুঁকি চেকার সক্রিয়!</b>\n\n"
+        "👉 আপনার <b>Excel ফাইল, TXT ফাইল বা যেকোনো নতুন/পুরনো ফরম্যাট</b> পাঠান।\n"
+        "(বট একসাথে ১৫টি সমান্তরাল থ্রেডে দ্রুত চেক করে <b>৩টি আলাদা এক্সেল ফাইল</b> দিয়ে দেবে 🔥)", 
+        parse_mode="HTML"
+    )
+
+@bot.message_handler(commands=['lzt', 'zip'])
+def start_lzt_cmd(message):
+    user_state[message.chat.id] = "WAITING_LZT"
+    bot.reply_to(
+        message, 
+        "📦 <b>LZT JSON জিপ মোড সক্রিয়!</b>\n\n"
+        "👉 আপনার <b>Excel বা TXT ফাইল</b> পাঠান।\n"
+        "(নতুন <code>user:pass:2fa||...</code> ফরম্যাট থেকেও A-Z JSON জিপ ও কম্বো বানিয়ে দেবে)", 
+        parse_mode="HTML"
+    )
+
+@bot.message_handler(commands=['set_proxy'])
+def set_proxy_cmd(message):
+    user_state[message.chat.id] = "WAITING_PROXY"
+    bot.reply_to(message, "🌐 আপনার চিলি প্রক্সি পাঠান (<code>IP:PORT:USER:PASS</code> অথবা বন্ধ করতে <code>off</code>):", parse_mode="HTML")
+
+@bot.message_handler(content_types=['document'])
+def handle_incoming_documents(message):
+    chat_id = message.chat.id
+    mode = user_state.get(chat_id, "WAITING_LZT")
+    user_state.pop(chat_id, None)
+
+    msg = bot.reply_to(message, "⏳ ফাইল ডাউনলোড ও প্রসেস করা হচ্ছে...")
+    try:
+        file_name = message.document.file_name.lower()
+        file_info = bot.get_file(message.document.file_id)
+        downloaded = bot.download_file(file_info.file_path)
+
+        accounts = []
+        if file_name.endswith('.xlsx'):
+            temp_xlsx = f"temp_{chat_id}.xlsx"
+            with open(temp_xlsx, "wb") as f: f.write(downloaded)
+            accounts = parse_excel_accounts(temp_xlsx)
+            if os.path.exists(temp_xlsx): os.remove(temp_xlsx)
+        else:
+            raw_text = downloaded.decode('utf-8', errors='ignore')
+            accounts = parse_input_file_or_text(raw_text)
+
+        if not accounts:
+            bot.edit_message_text("❌ ফাইল থেকে কোনো ভ্যালিড অ্যাকাউন্ট বা কুকিজ পাওয়া যায়নি!", chat_id, msg.message_id)
+            return
+
+        if mode == "WAITING_CHECK":
+            threading.Thread(target=process_cookie_checking_fast, args=(accounts, chat_id, msg.message_id), daemon=True).start()
+        else:
+            threading.Thread(target=process_lzt_json_zip, args=(accounts, chat_id, msg.message_id), daemon=True).start()
+
+    except Exception as err:
+        try:
+            bot.send_message(chat_id, f"❌ ফাইল এরর: {err}")
+        except Exception: pass
+
+@bot.message_handler(content_types=['text'])
+def handle_incoming_text(message):
+    raw = message.text.strip()
+    chat_id = message.chat.id
+    if raw.startswith('/'): return
+
+    mode = user_state.get(chat_id, "WAITING_LZT")
+    user_state.pop(chat_id, None)
+
+    if mode == "WAITING_PROXY":
+        if raw.lower() == "off":
+            bot1_config["proxy"] = ""
+            save_cfg(bot1_config)
+            bot.reply_to(message, "✅ প্রক্সি বন্ধ করা হয়েছে।")
+        else:
+            bot1_config["proxy"] = raw
+            save_cfg(bot1_config)
+            bot.reply_to(message, f"✅ <b>প্রক্সি সেভ হয়েছে:</b>\n<code>{raw}</code>", parse_mode="HTML")
+        return
+
+    accounts = parse_input_file_or_text(raw)
+    if not accounts:
+        bot.reply_to(message, "❌ কোনো ভ্যালিড অ্যাকাউন্ট পাওয়া যায়নি!")
+        return
+
+    msg = bot.reply_to(message, "⏳ প্রসেসিং শুরু হচ্ছে...")
+    if mode == "WAITING_CHECK":
+        threading.Thread(target=process_cookie_checking_fast, args=(accounts, chat_id, msg.message_id), daemon=True).start()
+    else:
+        threading.Thread(target=process_lzt_json_zip, args=(accounts, chat_id, msg.message_id), daemon=True).start()
+
+print("🤖 15-Workers Ultra Turbo Bot1 চালু হয়েছে...")
+bot.infinity_polling()
+EOF
