@@ -60,8 +60,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cookie
@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -82,6 +83,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -258,8 +260,7 @@ fun MainBrowserScreen(
                     onZoomOut = { viewModel.zoomOut() },
                     onZoomIn = { viewModel.zoomIn() },
                     onCheckIp = { viewModel.checkCurrentExitIp() },
-                    onOpenShield = { showDeviceSheet = true },
-                    onOpenTelegram = { viewModel.openTelegramChannel(context) }
+                    onOpenShield = { showDeviceSheet = true }
                 )
             }
         }
@@ -302,7 +303,10 @@ fun MainBrowserScreen(
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
                         onAutoName = { viewModel.generateAndFillName() },
-                        onAutoUser = { viewModel.generateAndFillUsername() },
+                        onAutoDob = { viewModel.generateAndFillDob() },
+                        onToggleAutoDob = { viewModel.toggleAutoDob() },
+                        onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
+                        onToggleAccountOverview = { viewModel.toggleAutoAccountOverview() },
                         onToggleProxy = {
                             val toggled = viewModel.toggleProxy()
                             if (!toggled) {
@@ -390,6 +394,24 @@ fun MainBrowserScreen(
                                                 canGoBack = view.canGoBack(),
                                                 canGoForward = view.canGoForward()
                                             )
+                                            viewModel.onPageNavigatedCheck(url)
+                                        }
+
+                                        override fun doUpdateVisitedHistory(
+                                            view: WebView,
+                                            url: String?,
+                                            isReload: Boolean
+                                        ) {
+                                            super.doUpdateVisitedHistory(view, url, isReload)
+                                            viewModel.updateWebNavigationState(
+                                                url = url,
+                                                title = view.title,
+                                                progress = if (view.progress >= 100) 100 else view.progress,
+                                                isLoading = view.progress < 100,
+                                                canGoBack = view.canGoBack(),
+                                                canGoForward = view.canGoForward()
+                                            )
+                                            viewModel.onPageNavigatedCheck(url)
                                         }
 
                                         override fun onReceivedError(
@@ -708,7 +730,10 @@ private fun TopBrowserDock(
     onMacReset: () -> Unit,
     onToggleDesktop: () -> Unit,
     onAutoName: () -> Unit,
-    onAutoUser: () -> Unit,
+    onAutoDob: () -> Unit,
+    onToggleAutoDob: () -> Unit,
+    onToggleTwoFactor: () -> Unit,
+    onToggleAccountOverview: () -> Unit,
     onToggleProxy: () -> Unit,
     onClearView: () -> Unit,
     onOpenCookiesLogin: () -> Unit,
@@ -872,6 +897,41 @@ private fun TopBrowserDock(
                         tint = CyanPrimary
                     )
                 }
+            }
+
+            // Quick Top Automation Switches: Auto DOB (1985-2005), 2FA Redirect, User Changer Redirect
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TopToggleChip(
+                    label = if (uiState.autoDobEnabled) "Auto DOB: ON" else "Auto DOB: OFF",
+                    icon = Icons.Rounded.Cake,
+                    active = uiState.autoDobEnabled,
+                    activeColor = AmberWarn,
+                    tag = "toggle_auto_dob",
+                    onClick = onToggleAutoDob,
+                    modifier = Modifier.weight(1f)
+                )
+                TopToggleChip(
+                    label = if (uiState.autoTwoFactorEnabled) "2FA Auto: ON" else "2FA Auto: OFF",
+                    icon = Icons.Rounded.VerifiedUser,
+                    active = uiState.autoTwoFactorEnabled,
+                    activeColor = EmeraldLive,
+                    tag = "toggle_two_factor",
+                    onClick = onToggleTwoFactor,
+                    modifier = Modifier.weight(1f)
+                )
+                TopToggleChip(
+                    label = if (uiState.autoAccountOverviewEnabled) "User Changer: ON" else "User Changer",
+                    icon = Icons.Rounded.ManageAccounts,
+                    active = uiState.autoAccountOverviewEnabled,
+                    activeColor = CyanPrimary,
+                    tag = "toggle_user_changer",
+                    onClick = onToggleAccountOverview,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             // URL Search Bar + Search Icon Button
@@ -1051,15 +1111,15 @@ private fun TopBrowserDock(
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = stringResource(R.string.action_auto_user),
-                            icon = Icons.Rounded.AlternateEmail,
+                            label = stringResource(R.string.action_auto_dob),
+                            icon = Icons.Rounded.Cake,
                             color = BtnAutoUser,
-                            tag = "btn_auto_user",
-                            onClick = onAutoUser,
+                            tag = "btn_auto_dob",
+                            onClick = onAutoDob,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = "Opera / Dev",
+                            label = stringResource(R.string.action_custom_device),
                             icon = Icons.Rounded.Devices,
                             color = BtnCustomDevice,
                             tag = "btn_custom_device",
@@ -1200,6 +1260,54 @@ private fun GridActionPill(
 }
 
 @Composable
+private fun TopToggleChip(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    activeColor: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = if (active) activeColor.copy(alpha = 0.18f) else SurfaceCard,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) activeColor else BorderSubtle
+        ),
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) activeColor else TextMuted,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) TextPrimary else TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun BrowserBottomBar(
     canGoBack: Boolean,
     canGoForward: Boolean,
@@ -1211,8 +1319,7 @@ private fun BrowserBottomBar(
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onCheckIp: () -> Unit,
-    onOpenShield: () -> Unit,
-    onOpenTelegram: () -> Unit
+    onOpenShield: () -> Unit
 ) {
     Surface(
         color = SurfaceDock,
@@ -1295,18 +1402,8 @@ private fun BrowserBottomBar(
             ) {
                 Icon(
                     Icons.Rounded.Shield,
-                    contentDescription = "Opera & Privacy Shield",
+                    contentDescription = "Browser & Privacy Shield",
                     tint = if (shieldActive) EmeraldLive else TextMuted
-                )
-            }
-            IconButton(
-                onClick = onOpenTelegram,
-                modifier = Modifier.testTag("nav_telegram")
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "Telegram Channel",
-                    tint = Color(0xFF29B6F6)
                 )
             }
         }

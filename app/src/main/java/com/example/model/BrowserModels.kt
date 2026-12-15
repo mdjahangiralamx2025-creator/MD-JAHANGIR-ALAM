@@ -16,6 +16,14 @@ enum class NameRegion(val label: String, val flagCode: String) {
     GERMANY("Germany", "DE")
 }
 
+data class RandomDob(
+    val month: Int,
+    val day: Int,
+    val year: Int,
+    val age: Int,
+    val formatted: String
+)
+
 data class ProxyItem(
     val id: String = UUID.randomUUID().toString(),
     val scheme: ProxyScheme = ProxyScheme.HTTP,
@@ -68,16 +76,18 @@ data class VirtualIdentity(
 
 object DeviceProfileCatalog {
     private const val OPERA_DESKTOP_WIN =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/114.0.0.0"
-    private const val OPERA_DESKTOP_MAC =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/114.0.0.0"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0"
+    private const val CHROME_DESKTOP_WIN =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val SAFARI_DESKTOP_MAC =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
 
     val presets: List<DeviceProfile> = listOf(
         DeviceProfile(
             id = "opera_s24",
             name = "Opera • Galaxy S24 Ultra",
-            osBadge = "Opera 84 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.100 Mobile Safari/537.36 OPR/84.2.4446.81475",
+            osBadge = "Opera 85 • Android 14",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36 OPR/85.1.4480.82110",
             desktopUserAgent = OPERA_DESKTOP_WIN,
             platform = "Linux armv8l",
             vendor = "Google Inc.",
@@ -88,11 +98,11 @@ object DeviceProfileCatalog {
             deviceMemoryGb = 12
         ),
         DeviceProfile(
-            id = "opera_pixel9",
-            name = "Opera • Pixel 9 Pro",
-            osBadge = "Opera 84 • Android 15",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.86 Mobile Safari/537.36 OPR/84.1.4446.81320",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
+            id = "brave_pixel9",
+            name = "Brave • Pixel 9 Pro",
+            osBadge = "Brave 1.73 • Android 15",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            desktopUserAgent = CHROME_DESKTOP_WIN,
             platform = "Linux armv8l",
             vendor = "Google Inc.",
             screenWidth = 412,
@@ -102,18 +112,46 @@ object DeviceProfileCatalog {
             deviceMemoryGb = 16
         ),
         DeviceProfile(
-            id = "opera_xiaomi14",
-            name = "Opera • Xiaomi 14 Pro",
-            osBadge = "Opera 83 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; 23116PN5BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.6613.146 Mobile Safari/537.36 OPR/83.0.4390.81121",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
+            id = "chrome_s24",
+            name = "Chrome • Galaxy S24",
+            osBadge = "Chrome 131 • Android 14",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36",
+            desktopUserAgent = CHROME_DESKTOP_WIN,
             platform = "Linux armv8l",
             vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
+            screenWidth = 384,
+            screenHeight = 854,
             dpr = 3.0f,
             hardwareConcurrency = 8,
-            deviceMemoryGb = 12
+            deviceMemoryGb = 8
+        ),
+        DeviceProfile(
+            id = "safari_iphone16",
+            name = "Safari • iPhone 16 Pro",
+            osBadge = "Safari 18.2 • iOS 18",
+            mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+            desktopUserAgent = SAFARI_DESKTOP_MAC,
+            platform = "iPhone",
+            vendor = "Apple Computer, Inc.",
+            screenWidth = 402,
+            screenHeight = 874,
+            dpr = 3.0f,
+            hardwareConcurrency = 6,
+            deviceMemoryGb = 8
+        ),
+        DeviceProfile(
+            id = "safari_iphone15",
+            name = "Safari • iPhone 15",
+            osBadge = "Safari 17.7 • iOS 17",
+            mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.7 Mobile/15E148 Safari/604.1",
+            desktopUserAgent = SAFARI_DESKTOP_MAC,
+            platform = "iPhone",
+            vendor = "Apple Computer, Inc.",
+            screenWidth = 393,
+            screenHeight = 852,
+            dpr = 3.0f,
+            hardwareConcurrency = 6,
+            deviceMemoryGb = 6
         ),
         DeviceProfile(
             id = "opera_gx_op12",
@@ -130,25 +168,39 @@ object DeviceProfileCatalog {
             deviceMemoryGb = 16
         ),
         DeviceProfile(
-            id = "opera_a55",
-            name = "Opera Mini • Galaxy A55",
-            osBadge = "Opera 82 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-A556E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.6533.103 Mobile Safari/537.36 OPR/82.1.4342.80550",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
+            id = "samsung_internet",
+            name = "Samsung Internet • S24",
+            osBadge = "SBrowser 27 • Android 14",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36",
+            desktopUserAgent = CHROME_DESKTOP_WIN,
             platform = "Linux armv8l",
             vendor = "Google Inc.",
-            screenWidth = 384,
-            screenHeight = 854,
-            dpr = 2.75f,
+            screenWidth = 412,
+            screenHeight = 915,
+            dpr = 3.0f,
             hardwareConcurrency = 8,
-            deviceMemoryGb = 8
+            deviceMemoryGb = 12
         ),
         DeviceProfile(
-            id = "opera_redmi",
-            name = "Opera • Redmi Note 13 Pro",
-            osBadge = "Opera 83 • Android 13",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 13; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.6613.146 Mobile Safari/537.36 OPR/83.2.4390.81295",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
+            id = "edge_xiaomi",
+            name = "Edge • Xiaomi 14 Pro",
+            osBadge = "Edge 131 • Android 14",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; 23116PN5BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.2903.78",
+            desktopUserAgent = CHROME_DESKTOP_WIN,
+            platform = "Linux armv8l",
+            vendor = "Google Inc.",
+            screenWidth = 393,
+            screenHeight = 873,
+            dpr = 3.0f,
+            hardwareConcurrency = 8,
+            deviceMemoryGb = 12
+        ),
+        DeviceProfile(
+            id = "chrome_redmi",
+            name = "Chrome • Redmi Note 13 Pro",
+            osBadge = "Chrome 130 • Android 13",
+            mobileUserAgent = "Mozilla/5.0 (Linux; Android 13; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36",
+            desktopUserAgent = CHROME_DESKTOP_WIN,
             platform = "Linux armv8l",
             vendor = "Google Inc.",
             screenWidth = 393,
@@ -158,23 +210,9 @@ object DeviceProfileCatalog {
             deviceMemoryGb = 8
         ),
         DeviceProfile(
-            id = "opera_ios16",
-            name = "Opera Touch • iPhone 16 Pro",
-            osBadge = "Opera iOS 18.1",
-            mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) OPT/5.2.0 Mobile/15E148 Safari/605.1.15",
-            desktopUserAgent = OPERA_DESKTOP_MAC,
-            platform = "iPhone",
-            vendor = "Apple Computer, Inc.",
-            screenWidth = 402,
-            screenHeight = 874,
-            dpr = 3.0f,
-            hardwareConcurrency = 6,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
             id = "opera_desktop",
             name = "Opera One • Windows 11 PC",
-            osBadge = "Opera 114 Desktop",
+            osBadge = "Opera 115 Desktop",
             mobileUserAgent = OPERA_DESKTOP_WIN,
             desktopUserAgent = OPERA_DESKTOP_WIN,
             platform = "Win32",

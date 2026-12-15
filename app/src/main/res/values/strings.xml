@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">JZ Pro Tools</string>
+    <string name="app_name">JZ Tools Pro</string>
     <string name="subtitle_multi_browser">MULTI-SESSION BROWSER</string>
     <string name="url_hint">Search or enter URL (instagram.com)</string>
     <string name="action_go">Search or Go</string>
@@ -9,8 +9,8 @@
     <string name="action_desktop_on">Desktop: ON</string>
     <string name="action_desktop_off">Desktop: OFF</string>
     <string name="action_auto_name">Auto Name</string>
-    <string name="action_auto_user">Auto User</string>
-    <string name="action_custom_device">Device</string>
+    <string name="action_auto_dob">Auto DOB</string>
+    <string name="action_custom_device">Browser</string>
     <string name="action_proxy_on">Proxy: ON</string>
     <string name="action_proxy_off">Proxy: OFF</string>
     <string name="action_clear_view">Clear View</string>

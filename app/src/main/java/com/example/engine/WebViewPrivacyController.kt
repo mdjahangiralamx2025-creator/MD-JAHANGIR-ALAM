@@ -12,6 +12,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import com.example.model.DeviceProfile
+import com.example.model.RandomDob
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
 
@@ -21,11 +22,6 @@ data class CookieSnapshot(
     val hasSessionId: Boolean,
     val dsUserId: String
 )
-
-enum class AutoFillTarget {
-    FULL_NAME,
-    USERNAME
-}
 
 object WebViewPrivacyController {
 
@@ -167,16 +163,22 @@ object WebViewPrivacyController {
         val platformJs = JSONObject.quote(if (desktopMode) "Win32" else profile.platform)
         val vendorJs = JSONObject.quote(if (desktopMode) "Google Inc." else profile.vendor)
         val langJs = JSONObject.quote(identity.locale)
-        val seed = identity.canvasNoiseSeed
         val hw = if (desktopMode) 8 else profile.hardwareConcurrency
         val mem = if (desktopMode) 8 else profile.deviceMemoryGb
 
-        val webRtcBlock = if (blockWebRtc) {
+        val webRtcIceSanitizer = if (blockWebRtc) {
             """
             try {
-              const blockedRtc = function() { throw new Error('WebRTC disabled by JZ Pro Tools'); };
-              Object.defineProperty(window, 'RTCPeerConnection', { value: blockedRtc, configurable: true });
-              Object.defineProperty(window, 'webkitRTCPeerConnection', { value: blockedRtc, configurable: true });
+              const OrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+              if (OrigRTC) {
+                const SafeRTC = function(config, constraints) {
+                  const cleanConfig = Object.assign({}, config || {}, { iceServers: [] });
+                  return new OrigRTC(cleanConfig, constraints);
+                };
+                SafeRTC.prototype = OrigRTC.prototype;
+                window.RTCPeerConnection = SafeRTC;
+                if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = SafeRTC;
+              }
             } catch (e) {}
             """.trimIndent()
         } else ""
@@ -191,21 +193,7 @@ object WebViewPrivacyController {
               try { Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
-              try {
-                const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-                HTMLCanvasElement.prototype.toDataURL = function() {
-                  try {
-                    const ctx = this.getContext('2d');
-                    if (ctx && this.width > 0 && this.height > 0) {
-                      const shift = (($seed % 3) + 1) * 0.001;
-                      ctx.fillStyle = 'rgba(1,1,1,' + shift + ')';
-                      ctx.fillRect(0, 0, 1, 1);
-                    }
-                  } catch (err) {}
-                  return origToDataURL.apply(this, arguments);
-                };
-              } catch (e) {}
-              $webRtcBlock
+              $webRtcIceSanitizer
             })();
         """.trimIndent()
     }
@@ -233,30 +221,19 @@ object WebViewPrivacyController {
         """.trimIndent()
     }
 
-    fun buildAutoFillJs(value: String, target: AutoFillTarget): String {
-        val quotedValue = JSONObject.quote(value)
-        val selectors = when (target) {
-            AutoFillTarget.FULL_NAME -> listOf(
+    fun buildAutoNameFillJs(fullName: String): String {
+        val quotedValue = JSONObject.quote(fullName)
+        return """
+            (function() {
+              const val = $quotedValue;
+              const selectors = [
                 "input[name='fullName']",
                 "input[name='firstname']",
                 "input[autocomplete='name']",
                 "input[aria-label*='Full Name' i]",
                 "input[placeholder*='Full Name' i]",
                 "input[placeholder*='Name' i]"
-            )
-            AutoFillTarget.USERNAME -> listOf(
-                "input[name='username']",
-                "input[autocomplete='username']",
-                "input[aria-label*='Username' i]",
-                "input[placeholder*='Username' i]"
-            )
-        }
-        val selectorArray = selectors.joinToString(",") { JSONObject.quote(it) }
-
-        return """
-            (function() {
-              const val = $quotedValue;
-              const selectors = [$selectorArray];
+              ];
               let el = null;
               for (const sel of selectors) {
                 el = document.querySelector(sel);
@@ -273,6 +250,61 @@ object WebViewPrivacyController {
               el.dispatchEvent(new Event('input', { bubbles: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));
               return 'FILLED';
+            })();
+        """.trimIndent()
+    }
+
+    fun buildAutoDobJs(dob: RandomDob, onlyIfUnset: Boolean = false): String {
+        return """
+            (function() {
+              if ($onlyIfUnset && window.__jzDobFilled) return 'ALREADY';
+              const targetMonth = '${dob.month}';
+              const targetDay = '${dob.day}';
+              const targetYear = '${dob.year}';
+              const targetAge = '${dob.age}';
+              const selects = Array.from(document.querySelectorAll('select'));
+              let filledAny = false;
+
+              function setSelectVal(sel, val) {
+                const opts = Array.from(sel.options || []);
+                const found = opts.find(o => o.value === val || o.text.trim() === val);
+                if (!found) return false;
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+                setter.call(sel, found.value);
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+              }
+
+              for (const sel of selects) {
+                const title = ((sel.title || '') + ' ' + (sel.getAttribute('aria-label') || '') + ' ' + (sel.name || '')).toLowerCase();
+                const values = Array.from(sel.options || []).map(o => o.value);
+                if (title.includes('month') || (values.includes('1') && values.includes('12') && !values.includes('15'))) {
+                  if (setSelectVal(sel, targetMonth)) filledAny = true;
+                } else if (title.includes('day') || (values.includes('1') && values.includes('28') && !values.includes('1995'))) {
+                  if (setSelectVal(sel, targetDay)) filledAny = true;
+                } else if (title.includes('year') || values.includes('1995') || values.includes('2000')) {
+                  if (setSelectVal(sel, targetYear)) filledAny = true;
+                } else if (title.includes('age')) {
+                  if (setSelectVal(sel, targetAge)) filledAny = true;
+                }
+              }
+
+              // Fallback if age input exists
+              const ageInput = document.querySelector("input[name*='age' i], input[aria-label*='age' i], input[placeholder*='age' i]");
+              if (ageInput) {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(ageInput, targetAge);
+                ageInput.dispatchEvent(new Event('input', { bubbles: true }));
+                ageInput.dispatchEvent(new Event('change', { bubbles: true }));
+                filledAny = true;
+              }
+
+              if (filledAny) {
+                window.__jzDobFilled = true;
+                return 'FILLED';
+              }
+              return 'NOT_FOUND';
             })();
         """.trimIndent()
     }

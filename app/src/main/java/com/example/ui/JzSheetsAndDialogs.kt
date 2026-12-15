@@ -467,7 +467,7 @@ fun DeviceAndIdentitySheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Opera Browser & Identity", style = MaterialTheme.typography.titleLarge)
+                    Text("Browser Profiles & Identity", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "Virtual MAC: ${uiState.virtualIdentity.virtualMac} • ${uiState.virtualIdentity.deviceSerial}",
                         style = MaterialTheme.typography.labelSmall,
@@ -480,7 +480,7 @@ fun DeviceAndIdentitySheet(
             }
 
             // Name Region Selector
-            Text("Auto Name & Username Region", style = MaterialTheme.typography.titleSmall)
+            Text("Auto Name Region (BD / PK / UK / DE)", style = MaterialTheme.typography.titleSmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -510,7 +510,7 @@ fun DeviceAndIdentitySheet(
                             Column {
                                 Text("Anti-Detection & WebRTC Shield", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Masks automation, isolates canvas, blocks WebRTC IP leaks",
+                                    "Masks automation and blocks WebRTC IP leaks on proxies",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -525,9 +525,9 @@ fun DeviceAndIdentitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Rotate Opera Device on Next", style = MaterialTheme.typography.titleSmall)
+                            Text("Auto-Rotate Browser on Next", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Switches device profile & proxy when tapping Next",
+                                "Switches browser/device profile & proxy when tapping Next",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -568,7 +568,7 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            Text("Opera & Device Profiles", style = MaterialTheme.typography.titleSmall)
+            Text("Select Browser (Opera / Brave / Chrome / Safari)", style = MaterialTheme.typography.titleSmall)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()

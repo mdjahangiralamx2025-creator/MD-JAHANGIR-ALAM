@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "JZ Pro Tools"
+rootProject.name = "JZ Tools Pro"
 
 include(":app")

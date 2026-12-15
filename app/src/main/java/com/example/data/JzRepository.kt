@@ -30,7 +30,10 @@ data class PersistedSettings(
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
-    val nameRegion: NameRegion = NameRegion.ALL
+    val nameRegion: NameRegion = NameRegion.ALL,
+    val autoDobEnabled: Boolean = true,
+    val autoTwoFactorEnabled: Boolean = false,
+    val autoAccountOverviewEnabled: Boolean = false
 )
 
 class JzRepository(private val context: Context) {
@@ -48,6 +51,9 @@ class JzRepository(private val context: Context) {
         val SESSION_NUMBER = intPreferencesKey("session_number")
         val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
         val NAME_REGION = stringPreferencesKey("name_region")
+        val AUTO_DOB = booleanPreferencesKey("auto_dob")
+        val AUTO_TWO_FACTOR = booleanPreferencesKey("auto_two_factor")
+        val AUTO_ACCOUNT_OVERVIEW = booleanPreferencesKey("auto_account_overview")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -65,7 +71,10 @@ class JzRepository(private val context: Context) {
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             nameRegion = runCatching {
                 NameRegion.valueOf(prefs[Keys.NAME_REGION] ?: "ALL")
-            }.getOrDefault(NameRegion.ALL)
+            }.getOrDefault(NameRegion.ALL),
+            autoDobEnabled = prefs[Keys.AUTO_DOB] ?: true,
+            autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
+            autoAccountOverviewEnabled = prefs[Keys.AUTO_ACCOUNT_OVERVIEW] ?: false
         )
     }
 
@@ -116,6 +125,17 @@ class JzRepository(private val context: Context) {
 
     suspend fun setNameRegion(region: NameRegion) {
         context.jzDataStore.edit { it[Keys.NAME_REGION] = region.name }
+    }
+
+    suspend fun setAutoDobEnabled(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_DOB] = enabled }
+    }
+
+    suspend fun setPostLoginRedirects(twoFactor: Boolean, accountOverview: Boolean) {
+        context.jzDataStore.edit {
+            it[Keys.AUTO_TWO_FACTOR] = twoFactor
+            it[Keys.AUTO_ACCOUNT_OVERVIEW] = accountOverview
+        }
     }
 
     private fun encodeProxies(list: List<ProxyItem>): String {

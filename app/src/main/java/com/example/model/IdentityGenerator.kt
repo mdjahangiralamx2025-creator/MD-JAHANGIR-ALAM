@@ -1,6 +1,7 @@
 package com.example.model
 
 import org.json.JSONArray
+import java.util.Calendar
 import kotlin.random.Random
 
 object IdentityGenerator {
@@ -61,9 +62,9 @@ object IdentityGenerator {
         "Richter", "Schaefer", "Zimmermann", "Hartmann", "Krueger"
     )
 
-    private val freshWords = listOf(
-        "official", "real", "daily", "vibe", "studio", "nova", "prime", "life",
-        "world", "zone", "diary", "note", "snap", "aura", "cloud", "spark"
+    private val monthNames = listOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     )
 
     private val localesByRegion = mapOf(
@@ -102,50 +103,23 @@ object IdentityGenerator {
         if (last.equals(middle, ignoreCase = true) || last.equals(first, ignoreCase = true)) {
             last = lastList.firstOrNull { !it.equals(first, ignoreCase = true) } ?: last
         }
-        // Longer 3-word realistic names work great on Instagram & Outlook
         return "$first $middle $last"
     }
 
-    fun randomUsername(baseName: String? = null, region: NameRegion = NameRegion.ALL): String {
-        val words = baseName
-            ?.trim()
-            ?.split(Regex("\\s+"))
-            ?.map { it.lowercase().replace(Regex("[^a-z]"), "") }
-            ?.filter { it.length >= 2 }
-            .orEmpty()
-
-        val first = words.getOrNull(0) ?: when (region) {
-            NameRegion.BANGLADESH -> bdFirst.random().lowercase()
-            NameRegion.PAKISTAN -> pkFirst.random().lowercase()
-            NameRegion.UK -> ukFirst.random().lowercase()
-            NameRegion.GERMANY -> deFirst.random().lowercase()
-            NameRegion.ALL -> (bdFirst + pkFirst + ukFirst + deFirst).random().lowercase()
-        }
-        val last = words.lastOrNull()?.takeIf { it != first } ?: when (region) {
-            NameRegion.BANGLADESH -> bdLast.random().lowercase()
-            NameRegion.PAKISTAN -> pkLast.random().lowercase()
-            NameRegion.UK -> ukLast.random().lowercase()
-            NameRegion.GERMANY -> deLast.random().lowercase()
-            NameRegion.ALL -> (bdLast + pkLast + ukLast + deLast).random().lowercase()
-        }
-
-        val suffixWord = freshWords.random()
-        val num2 = Random.nextInt(11, 99)
-        val num3 = Random.nextInt(101, 999)
-        val num4 = Random.nextInt(1001, 9999)
-
-        val candidate = listOf(
-            "${first}.${last}${num2}",
-            "${first}_${last}_${num3}",
-            "${first}.${last}.${suffixWord}",
-            "${first}${last}_${num4}",
-            "${suffixWord}.${first}.${last}${num2}"
-        ).random()
-
-        return candidate
-            .replace("..", ".")
-            .trim('.')
-            .take(28)
+    fun randomDob(): RandomDob {
+        val year = Random.nextInt(1985, 2006) // inclusive 1985..2005
+        val month = Random.nextInt(1, 13)     // 1..12
+        val day = Random.nextInt(1, 29)       // 1..28 (always valid)
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val computedAge = (currentYear - year).coerceIn(18, 55)
+        val monthLabel = monthNames[month - 1]
+        return RandomDob(
+            month = month,
+            day = day,
+            year = year,
+            age = computedAge,
+            formatted = "$day $monthLabel $year (Age $computedAge)"
+        )
     }
 
     fun randomVirtualIdentity(region: NameRegion = NameRegion.ALL): VirtualIdentity {
@@ -154,7 +128,7 @@ object IdentityGenerator {
         val virtualMac = macBytes.joinToString(":") { "%02X".format(it) }
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val serial = buildString {
-            append("OPR-")
+            append("JZ-")
             repeat(8) { append(chars[Random.nextInt(chars.length)]) }
         }
         val pickedRegion = if (region == NameRegion.ALL) {
@@ -255,7 +229,6 @@ object CookieInputParser {
         if (trimmed.isEmpty()) return emptyMap()
         val map = linkedMapOf<String, String>()
 
-        // Support JSON array export (EditThisCookie / Cookie-Editor)
         if (trimmed.startsWith("[")) {
             runCatching {
                 val arr = JSONArray(trimmed)
@@ -271,7 +244,6 @@ object CookieInputParser {
             if (map.isNotEmpty()) return map
         }
 
-        // Support semicolon or newline separated key=value pairs
         trimmed
             .replace("\r\n", ";")
             .replace("\n", ";")
