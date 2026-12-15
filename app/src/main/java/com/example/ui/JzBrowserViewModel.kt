@@ -37,15 +37,18 @@ data class BrowserUiState(
     val pageTitle: String = "Instagram",
     val loadProgress: Int = 0,
     val isLoading: Boolean = false,
+    val pageError: String? = null,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isToolsHidden: Boolean = false,
+    val webViewEpoch: Int = 0,
     val proxies: List<ProxyItem> = emptyList(),
     val activeProxy: ProxyItem? = null,
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
     val fingerprintShield: Boolean = true,
     val autoRotateOnNext: Boolean = true,
+    val softwareRenderMode: Boolean = false,
     val selectedDevice: DeviceProfile = DeviceProfileCatalog.presets.first(),
     val customUserAgent: String = "",
     val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
@@ -82,9 +85,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val pageTitle: String = "Instagram",
         val loadProgress: Int = 0,
         val isLoading: Boolean = false,
+        val pageError: String? = null,
         val canGoBack: Boolean = false,
         val canGoForward: Boolean = false,
         val isToolsHidden: Boolean = false,
+        val webViewEpoch: Int = 0,
         val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
         val lastGeneratedName: String = "",
         val lastGeneratedUser: String = "",
@@ -109,15 +114,18 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             pageTitle = t.pageTitle,
             loadProgress = t.loadProgress,
             isLoading = t.isLoading,
+            pageError = t.pageError,
             canGoBack = t.canGoBack,
             canGoForward = t.canGoForward,
             isToolsHidden = t.isToolsHidden,
+            webViewEpoch = t.webViewEpoch,
             proxies = persisted.proxies,
             activeProxy = activeProxy,
             proxyEnabled = persisted.proxyEnabled && activeProxy != null,
             desktopMode = persisted.desktopMode,
             fingerprintShield = persisted.fingerprintShield,
             autoRotateOnNext = persisted.autoRotateOnNext,
+            softwareRenderMode = persisted.softwareRenderMode,
             selectedDevice = device,
             customUserAgent = persisted.customUserAgent,
             virtualIdentity = t.virtualIdentity,
@@ -141,11 +149,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun attachWebView(webView: WebView) {
         webViewRef = webView
         val state = uiState.value
-        WebViewPrivacyController.applySessionProfileIsolation(webView, state.sessionNumber)
         WebViewPrivacyController.configureWebViewSettings(
             webView = webView,
             profile = state.selectedDevice,
-            desktopMode = state.desktopMode
+            desktopMode = state.desktopMode,
+            softwareRenderMode = state.softwareRenderMode
         )
         if (!initialProxySynced) {
             initialProxySynced = true
@@ -161,7 +169,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun navigateToInput(raw: String = uiState.value.urlInput) {
         val normalized = normalizeUrl(raw)
-        _transient.update { it.copy(urlInput = normalized, currentUrl = normalized) }
+        _transient.update {
+            it.copy(
+                urlInput = normalized,
+                currentUrl = normalized,
+                pageError = null
+            )
+        }
         _effects.tryEmit(BrowserEffect.LoadUrl(normalized))
     }
 
@@ -171,7 +185,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         progress: Int,
         isLoading: Boolean,
         canGoBack: Boolean,
-        canGoForward: Boolean
+        canGoForward: Boolean,
+        clearError: Boolean = false
     ) {
         _transient.update { cur ->
             cur.copy(
@@ -181,9 +196,23 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 loadProgress = progress,
                 isLoading = isLoading,
                 canGoBack = canGoBack,
-                canGoForward = canGoForward
+                canGoForward = canGoForward,
+                pageError = if (clearError) null else cur.pageError
             )
         }
+    }
+
+    fun reportPageError(description: String) {
+        _transient.update {
+            it.copy(
+                isLoading = false,
+                pageError = description
+            )
+        }
+    }
+
+    fun clearPageError() {
+        _transient.update { it.copy(pageError = null) }
     }
 
     fun goBack() = _effects.tryEmit(BrowserEffect.GoBackWebView)
@@ -191,14 +220,16 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun goHome() {
         val home = "https://www.instagram.com/"
-        _transient.update { it.copy(urlInput = home, currentUrl = home) }
+        _transient.update { it.copy(urlInput = home, currentUrl = home, pageError = null) }
         _effects.tryEmit(BrowserEffect.LoadUrl(home))
     }
 
     fun reloadOrStop() {
         val wv = webViewRef ?: return
+        _transient.update { it.copy(pageError = null) }
         if (uiState.value.isLoading) {
             wv.stopLoading()
+            _transient.update { it.copy(isLoading = false) }
         } else {
             _effects.tryEmit(BrowserEffect.ReloadWebView)
         }
@@ -211,10 +242,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteAllData(reloadAfter: Boolean = true) {
         val wv = webViewRef
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
-            _transient.update { it.copy(activeCookiePreview = null) }
-            if (reloadAfter) {
-                val target = normalizeUrl(uiState.value.currentUrl.ifBlank { "https://www.instagram.com/" })
-                _effects.tryEmit(BrowserEffect.LoadUrl(target))
+            val target = normalizeUrl(uiState.value.currentUrl.ifBlank { "https://www.instagram.com/" })
+            _transient.update {
+                it.copy(
+                    activeCookiePreview = null,
+                    pageError = null,
+                    currentUrl = target,
+                    urlInput = target,
+                    webViewEpoch = if (reloadAfter) it.webViewEpoch + 1 else it.webViewEpoch
+                )
             }
             _effects.tryEmit(BrowserEffect.ShowMessage("All cookies, cache & storage wiped clean"))
         }
@@ -228,26 +264,22 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val tag = if (snap.hasSessionId) "LIVE sessionid found" else "${snap.cookieCount} cookies"
             _effects.tryEmit(BrowserEffect.ShowMessage("Copied $tag to clipboard"))
         } else {
-            _effects.tryEmit(BrowserEffect.ShowMessage("No cookies found yet on this page"))
+            _effects.tryEmit(BrowserEffect.ShowMessage("No cookies yet — log in first"))
         }
         return snap
     }
 
     fun rotateVirtualMacAndIdentity() {
         val newIdentity = IdentityGenerator.randomVirtualIdentity()
-        _transient.update { it.copy(virtualIdentity = newIdentity) }
-        val wv = webViewRef
-        if (wv != null) {
-            val state = uiState.value
-            WebViewPrivacyController.configureWebViewSettings(
-                wv,
-                state.selectedDevice,
-                state.desktopMode
+        _transient.update {
+            it.copy(
+                virtualIdentity = newIdentity,
+                pageError = null,
+                webViewEpoch = it.webViewEpoch + 1
             )
-            _effects.tryEmit(BrowserEffect.ReloadWebView)
         }
         _effects.tryEmit(
-            BrowserEffect.ShowMessage("New Virtual ID: ${newIdentity.virtualMac} (${newIdentity.deviceSerial})")
+            BrowserEffect.ShowMessage("New Virtual MAC: ${newIdentity.virtualMac} • ID: ${newIdentity.deviceSerial}")
         )
     }
 
@@ -255,16 +287,28 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val next = !uiState.value.desktopMode
             repository.setDesktopMode(next)
-            val wv = webViewRef
-            if (wv != null) {
+            webViewRef?.let {
                 WebViewPrivacyController.configureWebViewSettings(
-                    wv,
+                    it,
                     uiState.value.selectedDevice,
-                    next
+                    next,
+                    uiState.value.softwareRenderMode
                 )
                 _effects.tryEmit(BrowserEffect.ReloadWebView)
             }
             _effects.tryEmit(BrowserEffect.ShowMessage(if (next) "Desktop mode ON" else "Mobile mode ON"))
+        }
+    }
+
+    fun toggleSoftwareRenderMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSoftwareRenderMode(enabled)
+            _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1, pageError = null) }
+            _effects.tryEmit(
+                BrowserEffect.ShowMessage(
+                    if (enabled) "Emulator Software Render ON" else "Hardware GPU Render ON"
+                )
+            )
         }
     }
 
@@ -292,10 +336,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val effectiveUa = customUa ?: uiState.value.customUserAgent
             val profile = DeviceProfileCatalog.findOrDefault(deviceId, effectiveUa)
             webViewRef?.let {
-                WebViewPrivacyController.configureWebViewSettings(it, profile, uiState.value.desktopMode)
+                WebViewPrivacyController.configureWebViewSettings(
+                    it,
+                    profile,
+                    uiState.value.desktopMode,
+                    uiState.value.softwareRenderMode
+                )
                 _effects.tryEmit(BrowserEffect.ReloadWebView)
             }
-            _effects.tryEmit(BrowserEffect.ShowMessage("Device set: ${profile.name}"))
+            _effects.tryEmit(BrowserEffect.ShowMessage("Device: ${profile.name}"))
         }
     }
 
@@ -318,12 +367,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val state = uiState.value
         val targetProxy = state.activeProxy
         if (!state.proxyEnabled && targetProxy == null) {
-            return false // Caller should open Proxy Manager
+            return false
         }
         val nextEnabled = !state.proxyEnabled
         viewModelScope.launch {
             repository.setProxyState(nextEnabled, targetProxy?.id)
             val res = ProxyNetworkEngine.applyWebViewProxy(targetProxy, nextEnabled)
+            _transient.update { it.copy(pageError = null) }
             _effects.tryEmit(BrowserEffect.ShowMessage(res.message))
             if (res.success) {
                 checkCurrentExitIp(silent = true)
@@ -333,10 +383,20 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         return true
     }
 
+    fun disableProxyNow() {
+        viewModelScope.launch {
+            repository.setProxyState(false, uiState.value.activeProxy?.id)
+            ProxyNetworkEngine.applyWebViewProxy(null, false)
+            _transient.update { it.copy(pageError = null, lastExitIp = "") }
+            _effects.tryEmit(BrowserEffect.ReloadWebView)
+            _effects.tryEmit(BrowserEffect.ShowMessage("Proxy turned OFF — using direct connection"))
+        }
+    }
+
     fun importProxies(rawText: String, replaceExisting: Boolean) {
         val parsed = ProxyParser.parseLines(rawText)
         if (parsed.isEmpty()) {
-            _effects.tryEmit(BrowserEffect.ShowMessage("No valid proxies found. Use host:port or host:port:user:pass"))
+            _effects.tryEmit(BrowserEffect.ShowMessage("Invalid proxy format. Use host:port or host:port:user:pass"))
             return
         }
         viewModelScope.launch {
@@ -353,6 +413,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.setProxyState(enableNow, proxy.id)
             val res = ProxyNetworkEngine.applyWebViewProxy(proxy, enableNow)
+            _transient.update { it.copy(pageError = null) }
             _effects.tryEmit(BrowserEffect.ShowMessage(res.message))
             if (res.success && enableNow) {
                 checkCurrentExitIp(silent = true)
@@ -384,7 +445,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             repository.saveProxies(emptyList(), null, updateActive = true)
             repository.setProxyState(false, null)
             ProxyNetworkEngine.applyWebViewProxy(null, false)
-            _transient.update { it.copy(lastExitIp = "") }
+            _transient.update { it.copy(lastExitIp = "", pageError = null) }
             _effects.tryEmit(BrowserEffect.ShowMessage("All proxies cleared"))
         }
     }
@@ -445,11 +506,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun switchSessionNumber(sessionNumber: Int) {
         viewModelScope.launch {
             repository.setActiveSessionNumber(sessionNumber)
-            webViewRef?.let {
-                WebViewPrivacyController.applySessionProfileIsolation(it, sessionNumber)
-                _effects.tryEmit(BrowserEffect.ReloadWebView)
-            }
-            _effects.tryEmit(BrowserEffect.ShowMessage("Switched to isolated Session #$sessionNumber"))
+            _effects.tryEmit(BrowserEffect.ShowMessage("Session label set to S$sessionNumber"))
         }
     }
 
@@ -461,7 +518,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 val nextSession = (state.sessionNumber % 20) + 1
                 repository.setActiveSessionNumber(nextSession)
 
-                // Rotate Device Profile & Virtual Identity if autoRotateOnNext is enabled
                 val presets = DeviceProfileCatalog.presets
                 var nextDevice = state.selectedDevice
                 if (state.autoRotateOnNext && presets.size > 1) {
@@ -471,7 +527,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 val newIdentity = IdentityGenerator.randomVirtualIdentity()
 
-                // Rotate Proxy if list has proxies
                 var nextProxy = state.activeProxy
                 var proxyMessage = ""
                 if (state.proxies.isNotEmpty() && (state.proxyEnabled || state.autoRotateOnNext)) {
@@ -484,32 +539,49 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
+                val target = "https://www.instagram.com/"
                 _transient.update {
                     it.copy(
                         virtualIdentity = newIdentity,
                         lastGeneratedName = "",
                         lastGeneratedUser = "",
                         activeCookiePreview = null,
-                        lastExitIp = nextProxy?.lastTestedIp?.takeIf { state.proxyEnabled } ?: ""
+                        pageError = null,
+                        urlInput = target,
+                        currentUrl = target,
+                        lastExitIp = nextProxy?.lastTestedIp?.takeIf { state.proxyEnabled } ?: "",
+                        webViewEpoch = it.webViewEpoch + 1
                     )
                 }
 
-                wv?.let { webView ->
-                    WebViewPrivacyController.applySessionProfileIsolation(webView, nextSession)
-                    WebViewPrivacyController.configureWebViewSettings(
-                        webView,
-                        nextDevice,
-                        state.desktopMode
-                    )
-                }
-
-                val target = "https://www.instagram.com/"
-                _transient.update { it.copy(urlInput = target, currentUrl = target) }
-                _effects.tryEmit(BrowserEffect.LoadUrl(target))
                 _effects.tryEmit(
                     BrowserEffect.ShowMessage(
-                        "Next Session #$nextSession ready (${nextDevice.name})$proxyMessage"
+                        "Next Session S$nextSession ready (${nextDevice.name})$proxyMessage"
                     )
+                )
+            }
+        }
+    }
+
+    fun restoreCookiesFromSheet(entry: SheetEntry) {
+        if (entry.cookies.isBlank()) {
+            _effects.tryEmit(BrowserEffect.ShowMessage("No cookies stored in this row"))
+            return
+        }
+        val wv = webViewRef
+        WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
+            WebViewPrivacyController.injectCookiesForUrl("https://www.instagram.com/", entry.cookies) {
+                val target = "https://www.instagram.com/"
+                _transient.update {
+                    it.copy(
+                        urlInput = target,
+                        currentUrl = target,
+                        pageError = null,
+                        webViewEpoch = it.webViewEpoch + 1
+                    )
+                }
+                _effects.tryEmit(
+                    BrowserEffect.ShowMessage("Loaded cookies for ${entry.username.ifBlank { entry.sessionLabel }}")
                 )
             }
         }

@@ -324,6 +324,7 @@ fun DeviceAndIdentitySheet(
     customUserAgent: String,
     fingerprintShield: Boolean,
     autoRotateOnNext: Boolean,
+    softwareRenderMode: Boolean,
     sessionNumber: Int,
     virtualMac: String,
     deviceSerial: String,
@@ -331,6 +332,7 @@ fun DeviceAndIdentitySheet(
     onSelectDevice: (String, String?) -> Unit,
     onToggleShield: (Boolean) -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
+    onToggleSoftwareRender: (Boolean) -> Unit,
     onSelectSession: (Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -404,6 +406,22 @@ fun DeviceAndIdentitySheet(
                             )
                         }
                         Switch(checked = autoRotateOnNext, onCheckedChange = onToggleAutoRotate)
+                    }
+                    HorizontalDivider(color = BorderSubtle)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Emulator Black-Screen Fix", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Use software rendering on MuMu / BlueStacks if pages appear black",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(checked = softwareRenderMode, onCheckedChange = onToggleSoftwareRender)
                     }
                 }
             }
@@ -500,6 +518,7 @@ fun SessionSheetModal(
     onDismiss: () -> Unit,
     onSaveEntry: (String, String, String, String) -> Unit,
     onCopyText: (String, String) -> Unit,
+    onRestoreCookies: (SheetEntry) -> Unit,
     onDeleteEntry: (String) -> Unit,
     onClearAll: () -> Unit,
     onExportCsv: () -> Unit
@@ -707,9 +726,14 @@ fun SessionSheetModal(
                                     }
                                     if (item.cookies.isNotBlank()) {
                                         TextButton(
+                                            onClick = { onRestoreCookies(item) }
+                                        ) {
+                                            Text("Login", color = EmeraldLive)
+                                        }
+                                        TextButton(
                                             onClick = { onCopyText("Cookies", item.cookies) }
                                         ) {
-                                            Text("Copy Cookies")
+                                            Text("Cookies")
                                         }
                                     }
                                     IconButton(onClick = { onDeleteEntry(item.id) }) {

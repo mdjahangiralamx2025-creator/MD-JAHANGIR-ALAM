@@ -1,13 +1,16 @@
 package com.example.engine
 
 import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import com.example.model.DeviceProfile
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
@@ -26,16 +29,30 @@ enum class AutoFillTarget {
 
 object WebViewPrivacyController {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     fun configureWebViewSettings(
         webView: WebView,
         profile: DeviceProfile,
-        desktopMode: Boolean
+        desktopMode: Boolean,
+        softwareRenderMode: Boolean
     ) {
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        webView.setBackgroundColor(Color.WHITE)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.setLayerType(
+            if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE,
+            null
+        )
+
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
-        settings.useWideViewPort = desktopMode || true
+        settings.useWideViewPort = true
         settings.loadWithOverviewMode = desktopMode
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
@@ -44,6 +61,7 @@ object WebViewPrivacyController {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.allowFileAccess = true
         settings.userAgentString = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
 
         val cookieManager = CookieManager.getInstance()
@@ -51,32 +69,44 @@ object WebViewPrivacyController {
         cookieManager.setAcceptThirdPartyCookies(webView, true)
     }
 
-    fun applySessionProfileIsolation(webView: WebView, sessionNumber: Int) {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+    fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
+        mainHandler.post {
             runCatching {
-                WebViewCompat.setProfile(webView, "jz_session_$sessionNumber")
+                webView?.apply {
+                    stopLoading()
+                    clearCache(true)
+                    clearFormData()
+                    clearHistory()
+                    evaluateJavascript(
+                        "try{localStorage.clear();sessionStorage.clear();}catch(e){}",
+                        null
+                    )
+                }
+            }
+            runCatching {
+                WebStorage.getInstance().deleteAllData()
+                WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+            }
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeSessionCookies(null)
+            cookieManager.removeAllCookies {
+                cookieManager.flush()
+                mainHandler.post { onDone() }
             }
         }
     }
 
-    fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.removeSessionCookies(null)
-        cookieManager.removeAllCookies {
-            cookieManager.flush()
-            WebStorage.getInstance().deleteAllData()
-            runCatching {
-                WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+    fun injectCookiesForUrl(url: String, rawCookieHeader: String, onDone: () -> Unit) {
+        mainHandler.post {
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            rawCookieHeader.split(";").forEach { pair ->
+                val trimmed = pair.trim()
+                if (trimmed.contains("=")) {
+                    cm.setCookie(url, "$trimmed; Path=/; Secure")
+                }
             }
-            webView?.apply {
-                clearCache(true)
-                clearFormData()
-                clearHistory()
-                evaluateJavascript(
-                    "try{localStorage.clear();sessionStorage.clear();}catch(e){}",
-                    null
-                )
-            }
+            cm.flush()
             onDone()
         }
     }
@@ -86,7 +116,8 @@ object WebViewPrivacyController {
         val urlsToCheck = linkedSetOf(
             "https://www.instagram.com/",
             "https://instagram.com/",
-            "https://i.instagram.com/"
+            "https://i.instagram.com/",
+            "https://www.facebook.com/"
         )
         if (!currentUrl.isNullOrBlank() && currentUrl.startsWith("http")) {
             urlsToCheck.add(currentUrl)
@@ -94,7 +125,7 @@ object WebViewPrivacyController {
 
         val mergedMap = linkedMapOf<String, String>()
         urlsToCheck.forEach { url ->
-            val raw = cookieManager.getCookie(url).orEmpty()
+            val raw = runCatching { cookieManager.getCookie(url).orEmpty() }.getOrDefault("")
             raw.split(";").forEach { part ->
                 val trimmed = part.trim()
                 val eqIdx = trimmed.indexOf('=')
@@ -109,8 +140,8 @@ object WebViewPrivacyController {
         }
 
         val header = mergedMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank()
-        val dsUserId = mergedMap["ds_user_id"].orEmpty()
+        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank() || !mergedMap["c_user"].isNullOrBlank()
+        val dsUserId = mergedMap["ds_user_id"].orEmpty().ifBlank { mergedMap["c_user"].orEmpty() }
         return CookieSnapshot(
             rawCookieHeader = header,
             cookieCount = mergedMap.size,
@@ -136,7 +167,7 @@ object WebViewPrivacyController {
         val webRtcBlock = if (blockWebRtc) {
             """
             try {
-              const blockedRtc = function() { throw new Error('WebRTC disabled by JZ Pro privacy shield'); };
+              const blockedRtc = function() { throw new Error('WebRTC disabled by JZ Pro'); };
               Object.defineProperty(window, 'RTCPeerConnection', { value: blockedRtc, configurable: true });
               Object.defineProperty(window, 'webkitRTCPeerConnection', { value: blockedRtc, configurable: true });
             } catch (e) {}
@@ -145,13 +176,11 @@ object WebViewPrivacyController {
 
         return """
             (function() {
-              try {
-                Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
-                Object.defineProperty(navigator, 'platform', { get: () => $platformJs, configurable: true });
-                Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => $hw, configurable: true });
-                Object.defineProperty(navigator, 'deviceMemory', { get: () => $mem, configurable: true });
-                Object.defineProperty(navigator, 'language', { get: () => $langJs, configurable: true });
-              } catch (e) {}
+              try { Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(navigator, 'platform', { get: () => $platformJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(navigator, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(navigator, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
               try {
                 if (!window.__jzCanvasPatched) {
                   window.__jzCanvasPatched = true;
@@ -179,9 +208,11 @@ object WebViewPrivacyController {
         val selectors = when (target) {
             AutoFillTarget.FULL_NAME -> listOf(
                 "input[name='fullName']",
+                "input[name='firstname']",
                 "input[autocomplete='name']",
                 "input[aria-label*='Full Name' i]",
-                "input[placeholder*='Full Name' i]"
+                "input[placeholder*='Full Name' i]",
+                "input[placeholder*='Name' i]"
             )
             AutoFillTarget.USERNAME -> listOf(
                 "input[name='username']",
@@ -206,7 +237,8 @@ object WebViewPrivacyController {
               }
               if (!el) return 'NOT_FOUND';
               el.focus();
-              const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+              const proto = window.HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
               setter.call(el, val);
               el.dispatchEvent(new Event('input', { bubbles: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));

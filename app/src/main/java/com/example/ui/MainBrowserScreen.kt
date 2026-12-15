@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.webkit.HttpAuthHandler
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -14,15 +17,29 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,19 +61,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.VpnLock
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -65,6 +99,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,18 +110,23 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -116,6 +156,7 @@ import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
 import com.example.ui.theme.CoralAccent
+import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
 import com.example.ui.theme.ObsidianBg
@@ -198,7 +239,11 @@ fun MainBrowserScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (!uiState.isToolsHidden) {
+            AnimatedVisibility(
+                visible = !uiState.isToolsHidden,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 BrowserBottomBar(
                     canGoBack = uiState.canGoBack,
                     canGoForward = uiState.canGoForward,
@@ -220,7 +265,11 @@ fun MainBrowserScreen(
                 .padding(innerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (!uiState.isToolsHidden) {
+                AnimatedVisibility(
+                    visible = !uiState.isToolsHidden,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
                     TopBrowserDock(
                         uiState = uiState,
                         showQuickSitesMenu = showQuickSitesMenu,
@@ -237,7 +286,6 @@ fun MainBrowserScreen(
                         },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
-                        onCollapseTools = { viewModel.toggleToolsHidden(true) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
                         onCopyCookies = {
                             val snap = viewModel.copyActiveCookies()
@@ -260,7 +308,9 @@ fun MainBrowserScreen(
                         onNextSession = { viewModel.runNextSessionWorkflow() },
                         onReload = { viewModel.reloadOrStop() }
                     )
-                } else {
+                }
+
+                if (uiState.isToolsHidden) {
                     Spacer(Modifier.statusBarsPadding())
                 }
 
@@ -269,119 +319,215 @@ fun MainBrowserScreen(
                         progress = { (uiState.loadProgress / 100f).coerceIn(0.05f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.5.dp),
+                            .height(3.dp),
                         color = CyanPrimary,
                         trackColor = SurfaceCard
                     )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("jz_webview"),
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                webViewInstance = this
-                                viewModel.attachWebView(this)
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
-                                        viewModel.updateWebNavigationState(
-                                            url = url,
-                                            title = view.title,
-                                            progress = 15,
-                                            isLoading = true,
-                                            canGoBack = view.canGoBack(),
-                                            canGoForward = view.canGoForward()
-                                        )
-                                        val latest = viewModel.uiState.value
-                                        val shieldJs = WebViewPrivacyController.buildAntiCorrelationJs(
-                                            profile = latest.selectedDevice,
-                                            identity = latest.virtualIdentity,
-                                            desktopMode = latest.desktopMode,
-                                            shieldEnabled = latest.fingerprintShield,
-                                            blockWebRtc = latest.fingerprintShield && latest.proxyEnabled
-                                        )
-                                        if (shieldJs.isNotEmpty()) {
-                                            view.evaluateJavascript(shieldJs, null)
-                                        }
-                                    }
-
-                                    override fun onPageFinished(view: WebView, url: String?) {
-                                        super.onPageFinished(view, url)
-                                        viewModel.updateWebNavigationState(
-                                            url = url,
-                                            title = view.title,
-                                            progress = 100,
-                                            isLoading = false,
-                                            canGoBack = view.canGoBack(),
-                                            canGoForward = view.canGoForward()
-                                        )
-                                    }
-
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView,
-                                        request: WebResourceRequest
-                                    ): Boolean {
-                                        val scheme = request.url.scheme.orEmpty().lowercase()
-                                        return if (scheme == "http" || scheme == "https" || scheme == "about") {
-                                            false
-                                        } else {
-                                            runCatching {
-                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url))
-                                            }
-                                            true
-                                        }
-                                    }
-
-                                    override fun onReceivedHttpAuthRequest(
-                                        view: WebView,
-                                        handler: HttpAuthHandler,
-                                        host: String,
-                                        realm: String
-                                    ) {
-                                        val activeProxy = viewModel.uiState.value.activeProxy
-                                        if (viewModel.uiState.value.proxyEnabled &&
-                                            activeProxy != null &&
-                                            activeProxy.hasAuth
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color.White)
+                ) {
+                    key(uiState.webViewEpoch) {
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("jz_webview"),
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    webViewInstance = this
+                                    viewModel.attachWebView(this)
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageStarted(
+                                            view: WebView,
+                                            url: String?,
+                                            favicon: Bitmap?
                                         ) {
-                                            handler.proceed(activeProxy.username, activeProxy.password)
-                                        } else {
-                                            super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                                            super.onPageStarted(view, url, favicon)
+                                            viewModel.updateWebNavigationState(
+                                                url = url,
+                                                title = view.title,
+                                                progress = 15,
+                                                isLoading = true,
+                                                canGoBack = view.canGoBack(),
+                                                canGoForward = view.canGoForward(),
+                                                clearError = true
+                                            )
+                                            val latest = viewModel.uiState.value
+                                            val shieldJs = WebViewPrivacyController.buildAntiCorrelationJs(
+                                                profile = latest.selectedDevice,
+                                                identity = latest.virtualIdentity,
+                                                desktopMode = latest.desktopMode,
+                                                shieldEnabled = latest.fingerprintShield,
+                                                blockWebRtc = latest.fingerprintShield && latest.proxyEnabled
+                                            )
+                                            if (shieldJs.isNotEmpty()) {
+                                                view.evaluateJavascript(shieldJs, null)
+                                            }
+                                        }
+
+                                        override fun onPageFinished(view: WebView, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            viewModel.updateWebNavigationState(
+                                                url = url,
+                                                title = view.title,
+                                                progress = 100,
+                                                isLoading = false,
+                                                canGoBack = view.canGoBack(),
+                                                canGoForward = view.canGoForward()
+                                            )
+                                        }
+
+                                        override fun onReceivedError(
+                                            view: WebView,
+                                            request: WebResourceRequest,
+                                            error: WebResourceError
+                                        ) {
+                                            super.onReceivedError(view, request, error)
+                                            if (request.isForMainFrame) {
+                                                viewModel.reportPageError(
+                                                    "${error.description} (Code ${error.errorCode})"
+                                                )
+                                            }
+                                        }
+
+                                        override fun onReceivedSslError(
+                                            view: WebView,
+                                            handler: SslErrorHandler,
+                                            error: SslError
+                                        ) {
+                                            handler.cancel()
+                                            viewModel.reportPageError(
+                                                "SSL handshake blocked (Check proxy or device date/time)"
+                                            )
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView,
+                                            request: WebResourceRequest
+                                        ): Boolean {
+                                            val scheme = request.url.scheme.orEmpty().lowercase()
+                                            return if (scheme == "http" || scheme == "https" || scheme == "about") {
+                                                false
+                                            } else {
+                                                runCatching {
+                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                                                }
+                                                true
+                                            }
+                                        }
+
+                                        override fun onReceivedHttpAuthRequest(
+                                            view: WebView,
+                                            handler: HttpAuthHandler,
+                                            host: String,
+                                            realm: String
+                                        ) {
+                                            val activeProxy = viewModel.uiState.value.activeProxy
+                                            if (viewModel.uiState.value.proxyEnabled &&
+                                                activeProxy != null &&
+                                                activeProxy.hasAuth
+                                            ) {
+                                                handler.proceed(activeProxy.username, activeProxy.password)
+                                            } else {
+                                                super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                                            }
+                                        }
+                                    }
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                            viewModel.updateWebNavigationState(
+                                                url = view.url,
+                                                title = view.title,
+                                                progress = newProgress,
+                                                isLoading = newProgress < 100,
+                                                canGoBack = view.canGoBack(),
+                                                canGoForward = view.canGoForward()
+                                            )
+                                        }
+
+                                        override fun onShowFileChooser(
+                                            webView: WebView?,
+                                            callback: ValueCallback<Array<Uri>>?,
+                                            fileChooserParams: FileChooserParams?
+                                        ): Boolean {
+                                            filePathCallback?.onReceiveValue(null)
+                                            filePathCallback = callback
+                                            fileChooserLauncher.launch("*/*")
+                                            return true
+                                        }
+                                    }
+                                    loadUrl(uiState.currentUrl)
+                                }
+                            },
+                            update = { view ->
+                                webViewInstance = view
+                            },
+                            onRelease = { view ->
+                                view.stopLoading()
+                                view.destroy()
+                            }
+                        )
+                    }
+
+                    // Diagnostic Error Card if a page/proxy fails to load
+                    uiState.pageError?.let { errorMsg ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(ObsidianBg.copy(alpha = 0.94f))
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = SurfaceDock),
+                                border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.6f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = AmberWarn,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        "Page Could Not Load",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        errorMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = {
+                                            viewModel.clearPageError()
+                                            viewModel.reloadOrStop()
+                                        }) {
+                                            Text("Retry")
+                                        }
+                                        if (uiState.proxyEnabled) {
+                                            OutlinedButton(onClick = { viewModel.disableProxyNow() }) {
+                                                Text("Proxy OFF")
+                                            }
+                                        }
+                                        OutlinedButton(onClick = { viewModel.goHome() }) {
+                                            Text("Instagram")
                                         }
                                     }
                                 }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView, newProgress: Int) {
-                                        viewModel.updateWebNavigationState(
-                                            url = view.url,
-                                            title = view.title,
-                                            progress = newProgress,
-                                            isLoading = newProgress < 100,
-                                            canGoBack = view.canGoBack(),
-                                            canGoForward = view.canGoForward()
-                                        )
-                                    }
-
-                                    override fun onShowFileChooser(
-                                        webView: WebView?,
-                                        callback: ValueCallback<Array<Uri>>?,
-                                        fileChooserParams: FileChooserParams?
-                                    ): Boolean {
-                                        filePathCallback?.onReceiveValue(null)
-                                        filePathCallback = callback
-                                        fileChooserLauncher.launch("*/*")
-                                        return true
-                                    }
-                                }
-                                loadUrl(uiState.currentUrl)
                             }
-                        },
-                        update = { view ->
-                            webViewInstance = view
                         }
-                    )
+                    }
                 }
             }
 
@@ -393,27 +539,35 @@ fun MainBrowserScreen(
                         .padding(16.dp)
                         .testTag("restore_tools_pill"),
                     shape = RoundedCornerShape(50),
-                    color = SurfaceDock.copy(alpha = 0.94f),
+                    color = SurfaceDock.copy(alpha = 0.95f),
                     border = BorderStroke(1.dp, CyanPrimary),
-                    shadowElevation = 6.dp
+                    shadowElevation = 8.dp
                 ) {
                     Row(
                         modifier = Modifier
                             .clickable { viewModel.toggleToolsHidden(false) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.ExpandMore,
-                            contentDescription = "Show JZ Pro tools",
-                            tint = CyanPrimary,
-                            modifier = Modifier.size(18.dp)
+                        Image(
+                            painter = painterResource(R.drawable.jz_pro_logo),
+                            contentDescription = "JZ Pro Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
                         )
                         Text(
-                            text = "JZ Pro • S${uiState.sessionNumber}",
+                            text = "JZ Tools • S${uiState.sessionNumber}",
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary
+                        )
+                        Icon(
+                            Icons.Rounded.ExpandMore,
+                            contentDescription = "Show tools",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -445,6 +599,7 @@ fun MainBrowserScreen(
             customUserAgent = uiState.customUserAgent,
             fingerprintShield = uiState.fingerprintShield,
             autoRotateOnNext = uiState.autoRotateOnNext,
+            softwareRenderMode = uiState.softwareRenderMode,
             sessionNumber = uiState.sessionNumber,
             virtualMac = uiState.virtualIdentity.virtualMac,
             deviceSerial = uiState.virtualIdentity.deviceSerial,
@@ -452,6 +607,7 @@ fun MainBrowserScreen(
             onSelectDevice = viewModel::selectDeviceProfile,
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoRotate = viewModel::toggleAutoRotateOnNext,
+            onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
             onSelectSession = viewModel::switchSessionNumber
         )
     }
@@ -463,6 +619,10 @@ fun MainBrowserScreen(
             onSaveEntry = viewModel::saveCurrentSessionToSheet,
             onCopyText = { label, text ->
                 viewModel.copyToClipboard(label, text)
+            },
+            onRestoreCookies = { entry ->
+                showSessionSheet = false
+                viewModel.restoreCookiesFromSheet(entry)
             },
             onDeleteEntry = viewModel::deleteSheetEntry,
             onClearAll = viewModel::clearAllSheetEntries,
@@ -508,7 +668,8 @@ fun MainBrowserScreen(
                     onClick = {
                         cookieDialogSnapshot = null
                         showSessionSheet = true
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BtnSheet)
                 ) {
                     Text("Save to Sheet")
                 }
@@ -532,7 +693,6 @@ private fun TopBrowserDock(
     onSelectQuickSite: (String) -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
-    onCollapseTools: () -> Unit,
     onDeleteData: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
@@ -547,9 +707,20 @@ private fun TopBrowserDock(
 ) {
     var controlsExpanded by remember { mutableStateOf(true) }
 
+    val pulseTransition = rememberInfiniteTransition(label = "proxy_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_alpha"
+    )
+
     Surface(
         color = SurfaceDock,
-        shadowElevation = 4.dp
+        shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier
@@ -558,31 +729,31 @@ private fun TopBrowserDock(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Header row: Brand + Session Badge + IP/Proxy pill + Collapse tools
+            // Header row: Real JZ Pro Logo + Session Badge + Proxy/IP pill + Collapse
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            Brush.linearGradient(listOf(CyanPrimary, CoralAccent))
-                        ),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.7f)),
+                    color = Color.Black,
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    Text(
-                        text = "JZ",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = ObsidianBg
+                    Image(
+                        painter = painterResource(R.drawable.jz_pro_logo),
+                        contentDescription = "JZ Pro Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleMedium,
@@ -615,11 +786,11 @@ private fun TopBrowserDock(
 
                 // Active Proxy / IP Pill
                 Surface(
-                    color = if (uiState.proxyEnabled) BtnProxyOn.copy(alpha = 0.2f) else SurfaceCard,
+                    color = if (uiState.proxyEnabled) BtnProxyOn.copy(alpha = 0.22f) else SurfaceCard,
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (uiState.proxyEnabled) CyanPrimary else BorderSubtle
+                        if (uiState.proxyEnabled) EmeraldLive else BorderSubtle
                     ),
                     modifier = Modifier
                         .clickable(onClick = onOpenProxySheet)
@@ -628,8 +799,17 @@ private fun TopBrowserDock(
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (uiState.proxyEnabled) EmeraldLive.copy(alpha = pulseAlpha)
+                                    else TextMuted
+                                )
+                        )
                         Icon(
                             Icons.Rounded.VpnKey,
                             contentDescription = "Proxy settings",
@@ -660,12 +840,12 @@ private fun TopBrowserDock(
                     Icon(
                         imageVector = if (controlsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
                         contentDescription = "Toggle control buttons",
-                        tint = TextSecondary
+                        tint = CyanPrimary
                     )
                 }
             }
 
-            // URL Bar + Go
+            // URL Bar + Clear + Go
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -682,7 +862,7 @@ private fun TopBrowserDock(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box {
@@ -702,7 +882,7 @@ private fun TopBrowserDock(
                                 onDismissRequest = { onToggleQuickSites(false) }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Instagram (www)") },
+                                    text = { Text("Instagram Home") },
                                     onClick = { onSelectQuickSite("https://www.instagram.com/") }
                                 )
                                 DropdownMenuItem(
@@ -710,16 +890,16 @@ private fun TopBrowserDock(
                                     onClick = { onSelectQuickSite("https://www.instagram.com/accounts/emailsignup/") }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Check IP (ipify)") },
+                                    text = { Text("Instagram Login") },
+                                    onClick = { onSelectQuickSite("https://www.instagram.com/accounts/login/") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Check IP (api.ipify.org)") },
                                     onClick = { onSelectQuickSite("https://api.ipify.org") }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Whoer IP & Fingerprint") },
                                     onClick = { onSelectQuickSite("https://whoer.net/") }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("BrowserLeaks WebRTC") },
-                                    onClick = { onSelectQuickSite("https://browserleaks.com/webrtc") }
                                 )
                             }
                         }
@@ -746,6 +926,20 @@ private fun TopBrowserDock(
                             }
                             innerTextField()
                         }
+
+                        if (uiState.urlInput.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onUrlChange("") },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Cancel,
+                                    contentDescription = "Clear URL",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -756,7 +950,7 @@ private fun TopBrowserDock(
                         contentColor = Color.White
                     ),
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(46.dp)
                         .testTag("go_url_button")
                 ) {
                     Icon(
@@ -766,11 +960,11 @@ private fun TopBrowserDock(
                 }
             }
 
-            // 3 x 4 Multi-Browser Control Grid
+            // 3 x 4 Multi-Browser Control Grid with Real Icons, Gradients & Spring Animations
             AnimatedVisibility(
                 visible = controlsExpanded,
-                enter = expandVertically(),
-                exit = shrinkVertically()
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
@@ -779,6 +973,7 @@ private fun TopBrowserDock(
                     ) {
                         GridActionPill(
                             label = stringResource(R.string.action_delete_data),
+                            icon = Icons.Rounded.DeleteSweep,
                             color = BtnDeleteData,
                             tag = "btn_delete_data",
                             onClick = onDeleteData,
@@ -786,6 +981,7 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = stringResource(R.string.action_copy_cookies),
+                            icon = Icons.Rounded.Cookie,
                             color = BtnCopyCookies,
                             tag = "btn_copy_cookies",
                             onClick = onCopyCookies,
@@ -793,17 +989,15 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = stringResource(R.string.action_mac_changer),
+                            icon = Icons.Rounded.Fingerprint,
                             color = BtnMacChanger,
                             tag = "btn_mac_changer",
                             onClick = onMacReset,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = if (uiState.desktopMode) {
-                                stringResource(R.string.action_desktop_on)
-                            } else {
-                                stringResource(R.string.action_desktop_off)
-                            },
+                            label = if (uiState.desktopMode) "Desktop ON" else "Desktop OFF",
+                            icon = if (uiState.desktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.Smartphone,
                             color = if (uiState.desktopMode) BtnDesktopActive else BtnDesktopOff,
                             tag = "btn_desktop_toggle",
                             onClick = onToggleDesktop,
@@ -817,6 +1011,7 @@ private fun TopBrowserDock(
                     ) {
                         GridActionPill(
                             label = stringResource(R.string.action_auto_name),
+                            icon = Icons.Rounded.Badge,
                             color = BtnAutoName,
                             tag = "btn_auto_name",
                             onClick = onAutoName,
@@ -824,24 +1019,23 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = stringResource(R.string.action_auto_user),
+                            icon = Icons.Rounded.AlternateEmail,
                             color = BtnAutoUser,
                             tag = "btn_auto_user",
                             onClick = onAutoUser,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = stringResource(R.string.action_custom_device),
+                            label = "Device",
+                            icon = Icons.Rounded.Devices,
                             color = BtnCustomDevice,
                             tag = "btn_custom_device",
                             onClick = onOpenDeviceSheet,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = if (uiState.proxyEnabled) {
-                                stringResource(R.string.action_proxy_on)
-                            } else {
-                                stringResource(R.string.action_proxy_off)
-                            },
+                            label = if (uiState.proxyEnabled) "Proxy ON" else "Proxy OFF",
+                            icon = Icons.Rounded.VpnLock,
                             color = if (uiState.proxyEnabled) EmeraldLive else BtnProxyOff,
                             tag = "btn_proxy_toggle",
                             onClick = onToggleProxy,
@@ -855,6 +1049,7 @@ private fun TopBrowserDock(
                     ) {
                         GridActionPill(
                             label = stringResource(R.string.action_clear_view),
+                            icon = Icons.Rounded.Fullscreen,
                             color = BtnClearView,
                             tag = "btn_clear_view",
                             onClick = onClearView,
@@ -862,6 +1057,7 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = "${stringResource(R.string.action_sheet)} (${uiState.sheetEntries.size})",
+                            icon = Icons.Rounded.TableChart,
                             color = BtnSheet,
                             tag = "btn_sheet",
                             onClick = onOpenSheet,
@@ -869,13 +1065,15 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = stringResource(R.string.action_next),
+                            icon = Icons.Rounded.SkipNext,
                             color = BtnNext,
                             tag = "btn_next",
                             onClick = onNextSession,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = stringResource(R.string.action_reload),
+                            label = if (uiState.isLoading) "Stop" else stringResource(R.string.action_reload),
+                            icon = if (uiState.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                             color = BtnReload,
                             tag = "btn_reload",
                             onClick = onReload,
@@ -891,30 +1089,74 @@ private fun TopBrowserDock(
 @Composable
 private fun GridActionPill(
     label: String,
+    icon: ImageVector,
     color: Color,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "pill_scale"
+    )
+    val animatedColor by animateColorAsState(
+        targetValue = color,
+        animationSpec = tween(220),
+        label = "pill_color"
+    )
+
+    val darkerTone = Color(
+        red = (animatedColor.red * 0.72f).coerceIn(0f, 1f),
+        green = (animatedColor.green * 0.72f).coerceIn(0f, 1f),
+        blue = (animatedColor.blue * 0.72f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+
     Surface(
-        color = color,
-        shape = RoundedCornerShape(9.dp),
+        color = Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+        shadowElevation = 2.dp,
         modifier = modifier
-            .heightIn(min = 42.dp)
+            .scale(scale)
+            .heightIn(min = 44.dp)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(animatedColor, darkerTone)
+                )
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = Color.White),
+                onClick = onClick
+            )
             .testTag(tag)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

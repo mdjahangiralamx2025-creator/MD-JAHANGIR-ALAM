@@ -35,6 +35,7 @@ data class PersistedSettings(
     val selectedDeviceId: String = "s24_ultra",
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
+    val softwareRenderMode: Boolean = false,
     val sheetEntries: List<SheetEntry> = emptyList()
 )
 
@@ -51,6 +52,7 @@ class JzRepository(private val context: Context) {
         val SELECTED_DEVICE_ID = stringPreferencesKey("selected_device_id")
         val CUSTOM_UA = stringPreferencesKey("custom_ua")
         val SESSION_NUMBER = intPreferencesKey("session_number")
+        val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
         val SHEET_JSON = stringPreferencesKey("sheet_json")
     }
 
@@ -66,6 +68,7 @@ class JzRepository(private val context: Context) {
             selectedDeviceId = prefs[Keys.SELECTED_DEVICE_ID] ?: "s24_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
+            softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             sheetEntries = decodeSheet(prefs[Keys.SHEET_JSON])
         )
     }
@@ -113,6 +116,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setActiveSessionNumber(num: Int) {
         context.jzDataStore.edit { it[Keys.SESSION_NUMBER] = num.coerceIn(1, 20) }
+    }
+
+    suspend fun setSoftwareRenderMode(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.SOFTWARE_RENDER] = enabled }
     }
 
     suspend fun saveSheetEntries(entries: List<SheetEntry>) {
