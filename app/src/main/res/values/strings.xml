@@ -1,22 +1,21 @@
 <resources>
-    <string name="app_name">JZ Pro</string>
+    <string name="app_name">JZ Pro Tools</string>
     <string name="subtitle_multi_browser">MULTI-SESSION BROWSER</string>
-    <string name="url_hint">Enter URL (e.g. instagram.com)</string>
-    <string name="action_go">Go</string>
+    <string name="url_hint">Search or enter URL (instagram.com)</string>
+    <string name="action_go">Search or Go</string>
     <string name="action_delete_data">Delete Data</string>
     <string name="action_copy_cookies">Copy Cookies</string>
-    <string name="action_mac_changer">ID / MAC Reset</string>
+    <string name="action_mac_changer">ID / MAC</string>
     <string name="action_desktop_on">Desktop: ON</string>
     <string name="action_desktop_off">Desktop: OFF</string>
     <string name="action_auto_name">Auto Name</string>
     <string name="action_auto_user">Auto User</string>
-    <string name="action_custom_device">Custom Device</string>
+    <string name="action_custom_device">Device</string>
     <string name="action_proxy_on">Proxy: ON</string>
     <string name="action_proxy_off">Proxy: OFF</string>
     <string name="action_clear_view">Clear View</string>
-    <string name="action_sheet">Sheet</string>
+    <string name="action_cookies_login">Cookies Login</string>
     <string name="action_next">Next</string>
     <string name="action_reload">Reload</string>
-    <string name="action_check_ip">Check IP</string>
-    <string name="action_save_sheet">Save to Sheet</string>
+    <string name="action_telegram">Telegram</string>
 </resources>

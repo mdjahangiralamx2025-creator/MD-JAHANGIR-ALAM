@@ -1,6 +1,6 @@
 {
-  "name": "JZ Pro",
-  "description": "Multi-session isolated browser with proxy routing, device profile rotation, cookie tools, and session sheet export.",
+  "name": "JZ Pro Tools",
+  "description": "Multi-session isolated Opera-profile browser with proxy verification, cookie login, desktop zoom, and identity tools.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

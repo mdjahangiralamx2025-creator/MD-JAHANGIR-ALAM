@@ -11,8 +11,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.Authenticator
 import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
 import java.net.Proxy
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -37,7 +41,7 @@ object ProxyNetworkEngine {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             return ProxyApplyResult(
                 success = false,
-                message = "WebView Proxy Override is not supported on this device's System WebView. Update Android System WebView."
+                message = "WebView Proxy Override is not supported on this device's System WebView."
             )
         }
 
@@ -47,7 +51,7 @@ object ProxyNetworkEngine {
                 if (!enabled || proxy == null) {
                     controller.clearProxyOverride(mainExecutor) {
                         if (cont.isActive) {
-                            cont.resume(ProxyApplyResult(true, "Direct connection restored"))
+                            cont.resume(ProxyApplyResult(true, "Direct / VPN connection active"))
                         }
                     }
                 } else {
@@ -63,7 +67,7 @@ object ProxyNetworkEngine {
 
                     controller.setProxyOverride(config, mainExecutor) {
                         if (cont.isActive) {
-                            cont.resume(ProxyApplyResult(true, "Proxy active: ${proxy.displayAddress}"))
+                            cont.resume(ProxyApplyResult(true, "Proxy ON: ${proxy.host}:${proxy.port}"))
                         }
                     }
                 }
@@ -77,6 +81,24 @@ object ProxyNetworkEngine {
 
     suspend fun checkExitIp(proxy: ProxyItem?): ProxyCheckResult = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
+        if (proxy != null) {
+            if (proxy.host.isBlank() || proxy.port !in 1..65535) {
+                return@withContext ProxyCheckResult(
+                    success = false,
+                    error = "Wrong or incorrect proxy host/port"
+                )
+            }
+        }
+
+        val previousAuth = if (proxy != null && proxy.scheme == ProxyScheme.SOCKS5 && proxy.hasAuth) {
+            Authenticator.setDefault(object : Authenticator() {
+                override fun getPasswordAuthentication(): PasswordAuthentication {
+                    return PasswordAuthentication(proxy.username, proxy.password.toCharArray())
+                }
+            })
+            true
+        } else false
+
         try {
             val builder = OkHttpClient.Builder()
                 .connectTimeout(9, TimeUnit.SECONDS)
@@ -91,6 +113,9 @@ object ProxyNetworkEngine {
                 builder.proxy(Proxy(javaProxyType, InetSocketAddress(proxy.host, proxy.port)))
                 if (proxy.hasAuth && proxy.scheme != ProxyScheme.SOCKS5) {
                     builder.proxyAuthenticator { _, response ->
+                        if (response.request.header("Proxy-Authorization") != null) {
+                            return@proxyAuthenticator null // Credentials already failed
+                        }
                         val credential = Credentials.basic(proxy.username, proxy.password)
                         response.request.newBuilder()
                             .header("Proxy-Authorization", credential)
@@ -108,23 +133,54 @@ object ProxyNetworkEngine {
             client.newCall(req).execute().use { resp ->
                 val elapsed = System.currentTimeMillis() - start
                 val body = resp.body?.string()?.trim().orEmpty()
-                if (resp.isSuccessful && body.isNotBlank() && body.length <= 64) {
-                    ProxyCheckResult(success = true, ipAddress = body, latencyMs = elapsed)
-                } else {
-                    ProxyCheckResult(
+                when {
+                    resp.code == 407 -> ProxyCheckResult(
                         success = false,
                         latencyMs = elapsed,
-                        error = "HTTP ${resp.code}"
+                        error = "Wrong Proxy Username or Password (407)"
+                    )
+                    resp.isSuccessful && body.isNotBlank() && body.length <= 64 -> ProxyCheckResult(
+                        success = true,
+                        ipAddress = body,
+                        latencyMs = elapsed
+                    )
+                    else -> ProxyCheckResult(
+                        success = false,
+                        latencyMs = elapsed,
+                        error = "Incorrect or Dead Proxy (HTTP ${resp.code})"
                     )
                 }
             }
-        } catch (e: Exception) {
-            val elapsed = System.currentTimeMillis() - start
+        } catch (_: UnknownHostException) {
             ProxyCheckResult(
                 success = false,
-                latencyMs = elapsed,
-                error = e.localizedMessage ?: "Connection failed"
+                latencyMs = System.currentTimeMillis() - start,
+                error = "Wrong Proxy Host (Server not found)"
             )
+        } catch (_: SocketTimeoutException) {
+            ProxyCheckResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                error = "Wrong or Dead Proxy (Connection timed out)"
+            )
+        } catch (e: Exception) {
+            val msg = e.localizedMessage.orEmpty()
+            val cleanErr = when {
+                msg.contains("407") || msg.contains("auth", ignoreCase = true) ->
+                    "Wrong Proxy Username or Password"
+                msg.contains("ECONNREFUSED") || msg.contains("refused", ignoreCase = true) ->
+                    "Wrong Proxy Port or Server Refused"
+                else -> "Incorrect or Dead Proxy: ${msg.ifBlank { "Connection failed" }}"
+            }
+            ProxyCheckResult(
+                success = false,
+                latencyMs = System.currentTimeMillis() - start,
+                error = cleanErr
+            )
+        } finally {
+            if (previousAuth) {
+                Authenticator.setDefault(null)
+            }
         }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,24 +18,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -57,15 +63,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.model.DeviceProfile
+import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
+import com.example.model.NameRegion
 import com.example.model.ProxyItem
-import com.example.model.SheetEntry
-import com.example.ui.theme.AmberWarn
+import com.example.model.ProxyScheme
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.BtnNext
+import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnSheet
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
@@ -75,9 +82,6 @@ import com.example.ui.theme.SurfaceDock
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,20 +89,30 @@ fun ProxyManagerSheet(
     proxies: List<ProxyItem>,
     activeProxy: ProxyItem?,
     proxyEnabled: Boolean,
+    isValidatingProxy: Boolean,
+    proxyValidationError: String?,
     lastExitIp: String,
     isCheckingIp: Boolean,
     onDismiss: () -> Unit,
-    onImportProxies: (String, Boolean) -> Unit,
-    onSelectProxy: (ProxyItem, Boolean) -> Unit,
+    onVerifyAndStart: (ProxyScheme, String, String, String, String) -> Unit,
+    onImportBulkProxies: (String, Boolean) -> Unit,
+    onSelectAndStartProxy: (ProxyItem) -> Unit,
     onDisableProxy: () -> Unit,
-    onTestProxy: (ProxyItem) -> Unit,
     onDeleteProxy: (String) -> Unit,
     onClearAll: () -> Unit,
-    onCheckCurrentIp: () -> Unit
+    onCheckCurrentIp: () -> Unit,
+    onClearError: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var proxyInput by remember { mutableStateOf("") }
-    var replaceMode by remember { mutableStateOf(false) }
+
+    var scheme by remember(activeProxy) { mutableStateOf(activeProxy?.scheme ?: ProxyScheme.HTTP) }
+    var host by remember(activeProxy) { mutableStateOf(activeProxy?.host ?: "") }
+    var port by remember(activeProxy) { mutableStateOf(activeProxy?.port?.toString() ?: "") }
+    var username by remember(activeProxy) { mutableStateOf(activeProxy?.username ?: "") }
+    var password by remember(activeProxy) { mutableStateOf(activeProxy?.password ?: "") }
+
+    var showBulkBox by remember { mutableStateOf(false) }
+    var bulkInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,8 +122,9 @@ fun ProxyManagerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -122,7 +137,7 @@ fun ProxyManagerSheet(
                         text = if (proxyEnabled && activeProxy != null) {
                             "Active: ${activeProxy.displayAddress}"
                         } else {
-                            "Direct connection (No proxy active)"
+                            "Direct / TunnelBear VPN Mode (Proxy OFF)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (proxyEnabled) EmeraldLive else TextSecondary
@@ -133,6 +148,7 @@ fun ProxyManagerSheet(
                 }
             }
 
+            // Current Exit IP Banner
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                 border = BorderStroke(1.dp, BorderSubtle)
@@ -145,14 +161,18 @@ fun ProxyManagerSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Current Exit IP", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         Text(
-                            text = if (isCheckingIp) "Checking..." else lastExitIp.ifBlank { "Tap Check IP to verify" },
+                            if (proxyEnabled) "Verified Proxy IP" else "Current Device / VPN IP",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = if (isCheckingIp) "Checking..." else lastExitIp.ifBlank { "Tap Check IP" },
                             style = MaterialTheme.typography.titleSmall,
                             color = CyanPrimary
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (proxyEnabled) {
                             OutlinedButton(
                                 onClick = onDisableProxy,
@@ -174,77 +194,169 @@ fun ProxyManagerSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = proxyInput,
-                onValueChange = { proxyInput = it },
-                label = { Text("Paste Proxy List (1 per line)") },
-                placeholder = { Text("ip:port\nip:port:user:pass\nsocks5://user:pass@ip:port") },
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("proxy_bulk_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = replaceMode, onCheckedChange = { replaceMode = it })
-                    Spacer(Modifier.width(6.dp))
-                    Text("Replace old", style = MaterialTheme.typography.bodySmall)
-                }
-                Button(
-                    onClick = {
-                        onImportProxies(proxyInput, replaceMode)
-                        proxyInput = ""
-                    },
-                    enabled = proxyInput.isNotBlank(),
-                    modifier = Modifier.testTag("add_proxies_btn")
+            // Validation Error Banner (Wrong/Incorrect Proxy)
+            if (!proxyValidationError.isNullOrBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CrimsonDanger.copy(alpha = 0.16f)),
+                    border = BorderStroke(1.dp, CrimsonDanger)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add Proxies")
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Saved Proxies (${proxies.size})",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                if (proxies.isNotEmpty()) {
-                    TextButton(onClick = onClearAll) {
-                        Text("Clear All", color = CrimsonDanger)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = CrimsonDanger
+                        )
+                        Text(
+                            text = proxyValidationError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onClearError, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = Color.White)
+                        }
                     }
                 }
             }
 
-            if (proxies.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SurfaceCard, RoundedCornerShape(12.dp))
-                        .padding(18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "No proxies saved yet. Add HTTP/HTTPS/SOCKS5 proxies above so each session uses a different IP.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+            // Protocol Chips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ProxyScheme.entries.forEach { item ->
+                    FilterChip(
+                        selected = scheme == item,
+                        onClick = { scheme = item; onClearError() },
+                        label = { Text(item.label) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            } else {
+            }
+
+            // Separate Server, Port, Username, Password Boxes
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it; onClearError() },
+                    label = { Text("Server / Host") },
+                    placeholder = { Text("niceproxy.io") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(2f)
+                        .testTag("proxy_host_input")
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter { ch -> ch.isDigit() }; onClearError() },
+                    label = { Text("Port") },
+                    placeholder = { Text("17521") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("proxy_port_input")
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it; onClearError() },
+                    label = { Text("Username") },
+                    placeholder = { Text("Optional") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("proxy_user_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; onClearError() },
+                    label = { Text("Password") },
+                    placeholder = { Text("Optional") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("proxy_pass_input")
+                )
+            }
+
+            Button(
+                onClick = { onVerifyAndStart(scheme, host, port, username, password) },
+                enabled = !isValidatingProxy,
+                colors = ButtonDefaults.buttonColors(containerColor = BtnProxyOn),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("verify_start_proxy_btn")
+            ) {
+                if (isValidatingProxy) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Testing Proxy...")
+                } else {
+                    Icon(Icons.Rounded.VpnLock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verify & Start Proxy", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { showBulkBox = !showBulkBox }) {
+                    Text(if (showBulkBox) "Hide Bulk Paste" else "+ Paste Bulk Proxy List")
+                }
+                if (proxies.isNotEmpty()) {
+                    TextButton(onClick = onClearAll) {
+                        Text("Clear Saved (${proxies.size})", color = CrimsonDanger)
+                    }
+                }
+            }
+
+            if (showBulkBox) {
+                OutlinedTextField(
+                    value = bulkInput,
+                    onValueChange = { bulkInput = it },
+                    label = { Text("Bulk Paste (1 per line)") },
+                    placeholder = { Text("http://user:pass@host:port\nhost:port:user:pass") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        onImportBulkProxies(bulkInput, false)
+                        bulkInput = ""
+                        showBulkBox = false
+                    },
+                    enabled = bulkInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Bulk List")
+                }
+            }
+
+            if (proxies.isNotEmpty()) {
+                Text("Saved Proxies (Tap to Verify & Connect)", style = MaterialTheme.typography.titleSmall)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp),
+                        .heightIn(max = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(proxies, key = { it.id }) { item ->
@@ -255,11 +367,11 @@ fun ProxyManagerSheet(
                             ),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) CyanPrimary else BorderSubtle
+                                if (isSelected) EmeraldLive else BorderSubtle
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectProxy(item, true) }
+                                .clickable(enabled = !isValidatingProxy) { onSelectAndStartProxy(item) }
                         ) {
                             Row(
                                 modifier = Modifier
@@ -271,10 +383,10 @@ fun ProxyManagerSheet(
                                     Text(
                                         text = "${item.scheme.label} • ${item.host}:${item.port}",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSelected) CyanPrimary else MaterialTheme.colorScheme.onSurface
+                                        color = if (isSelected) EmeraldLive else MaterialTheme.colorScheme.onSurface
                                     )
                                     val metaParts = buildList {
-                                        if (item.hasAuth) add("Auth: ${item.username}")
+                                        if (item.hasAuth) add("Auth: ${item.username.take(16)}")
                                         if (item.lastTestedIp.isNotBlank()) add("IP: ${item.lastTestedIp}")
                                         if (item.lastLatencyMs != null) add("${item.lastLatencyMs}ms")
                                     }
@@ -282,14 +394,16 @@ fun ProxyManagerSheet(
                                         Text(
                                             text = metaParts.joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                                 if (item.isAlive == true) {
                                     Icon(
                                         Icons.Rounded.CheckCircle,
-                                        contentDescription = "Working",
+                                        contentDescription = "Alive",
                                         tint = EmeraldLive,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -301,11 +415,14 @@ fun ProxyManagerSheet(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(onClick = { onTestProxy(item) }) {
-                                    Icon(Icons.Rounded.NetworkCheck, contentDescription = "Test proxy", tint = CyanPrimary)
+                                IconButton(
+                                    onClick = { onSelectAndStartProxy(item) },
+                                    enabled = !isValidatingProxy
+                                ) {
+                                    Icon(Icons.Rounded.NetworkCheck, contentDescription = "Verify & Connect", tint = CyanPrimary)
                                 }
                                 IconButton(onClick = { onDeleteProxy(item.id) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete proxy", tint = TextMuted)
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = TextMuted)
                                 }
                             }
                         }
@@ -317,26 +434,20 @@ fun ProxyManagerSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DeviceAndIdentitySheet(
-    selectedDevice: DeviceProfile,
-    customUserAgent: String,
-    fingerprintShield: Boolean,
-    autoRotateOnNext: Boolean,
-    softwareRenderMode: Boolean,
-    sessionNumber: Int,
-    virtualMac: String,
-    deviceSerial: String,
+    uiState: BrowserUiState,
     onDismiss: () -> Unit,
     onSelectDevice: (String, String?) -> Unit,
+    onSelectRegion: (NameRegion) -> Unit,
     onToggleShield: (Boolean) -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
     onSelectSession: (Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var customUaText by remember(customUserAgent) { mutableStateOf(customUserAgent) }
+    var customUaText by remember(uiState.customUserAgent) { mutableStateOf(uiState.customUserAgent) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -346,6 +457,7 @@ fun DeviceAndIdentitySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -355,15 +467,30 @@ fun DeviceAndIdentitySheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Device, Profile & Shield", style = MaterialTheme.typography.titleLarge)
+                    Text("Opera Browser & Identity", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Virtual MAC: $virtualMac • ID: $deviceSerial",
+                        "Virtual MAC: ${uiState.virtualIdentity.virtualMac} • ${uiState.virtualIdentity.deviceSerial}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CyanPrimary
                     )
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+
+            // Name Region Selector
+            Text("Auto Name & Username Region", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                NameRegion.entries.forEach { reg ->
+                    FilterChip(
+                        selected = uiState.nameRegion == reg,
+                        onClick = { onSelectRegion(reg) },
+                        label = { Text(reg.label) }
+                    )
                 }
             }
 
@@ -381,15 +508,15 @@ fun DeviceAndIdentitySheet(
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = EmeraldLive)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Anti-Correlation & WebRTC Shield", style = MaterialTheme.typography.titleSmall)
+                                Text("Anti-Detection & WebRTC Shield", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Masks webdriver, randomizes canvas noise & blocks WebRTC IP leaks",
+                                    "Masks automation, isolates canvas, blocks WebRTC IP leaks",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                             }
                         }
-                        Switch(checked = fingerprintShield, onCheckedChange = onToggleShield)
+                        Switch(checked = uiState.fingerprintShield, onCheckedChange = onToggleShield)
                     }
                     HorizontalDivider(color = BorderSubtle)
                     Row(
@@ -398,14 +525,14 @@ fun DeviceAndIdentitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Rotate Device & Proxy on Next", style = MaterialTheme.typography.titleSmall)
+                            Text("Auto-Rotate Opera Device on Next", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Switches device profile and next proxy whenever you tap Next",
+                                "Switches device profile & proxy when tapping Next",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                         }
-                        Switch(checked = autoRotateOnNext, onCheckedChange = onToggleAutoRotate)
+                        Switch(checked = uiState.autoRotateOnNext, onCheckedChange = onToggleAutoRotate)
                     }
                     HorizontalDivider(color = BorderSubtle)
                     Row(
@@ -416,24 +543,24 @@ fun DeviceAndIdentitySheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Emulator Black-Screen Fix", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Use software rendering on MuMu / BlueStacks if pages appear black",
+                                "Enable if MuMu / BlueStacks renders blank pages",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                         }
-                        Switch(checked = softwareRenderMode, onCheckedChange = onToggleSoftwareRender)
+                        Switch(checked = uiState.softwareRenderMode, onCheckedChange = onToggleSoftwareRender)
                     }
                 }
             }
 
-            Text("Isolated Cookie Session Profile (S1 - S8)", style = MaterialTheme.typography.titleSmall)
+            Text("Session Label (S1 - S6)", style = MaterialTheme.typography.titleSmall)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 (1..6).forEach { num ->
                     FilterChip(
-                        selected = sessionNumber == num,
+                        selected = uiState.sessionNumber == num,
                         onClick = { onSelectSession(num) },
                         label = { Text("S$num") },
                         modifier = Modifier.weight(1f)
@@ -441,7 +568,7 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            Text("Select Device Profile", style = MaterialTheme.typography.titleSmall)
+            Text("Opera & Device Profiles", style = MaterialTheme.typography.titleSmall)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -449,7 +576,7 @@ fun DeviceAndIdentitySheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(DeviceProfileCatalog.presets, key = { it.id }) { preset ->
-                    val active = selectedDevice.id == preset.id
+                    val active = uiState.selectedDevice.id == preset.id
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (active) SurfaceElevated else SurfaceCard
@@ -474,7 +601,7 @@ fun DeviceAndIdentitySheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(preset.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "${preset.osBadge} • ${preset.screenWidth}x${preset.screenHeight} • ${preset.deviceMemoryGb}GB RAM",
+                                    "${preset.osBadge} • ${preset.screenWidth}x${preset.screenHeight} • ${preset.deviceMemoryGb}GB",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -513,22 +640,15 @@ fun DeviceAndIdentitySheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionSheetModal(
-    uiState: BrowserUiState,
+fun CookiesLoginModal(
     onDismiss: () -> Unit,
-    onSaveEntry: (String, String, String, String) -> Unit,
-    onCopyText: (String, String) -> Unit,
-    onRestoreCookies: (SheetEntry) -> Unit,
-    onDeleteEntry: (String) -> Unit,
-    onClearAll: () -> Unit,
-    onExportCsv: () -> Unit
+    onReadClipboard: () -> String,
+    onLoginCookies: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var fullName by remember(uiState.lastGeneratedName) { mutableStateOf(uiState.lastGeneratedName) }
-    var username by remember(uiState.lastGeneratedUser) { mutableStateOf(uiState.lastGeneratedUser) }
-    var status by remember { mutableStateOf("Live") }
-    var note by remember { mutableStateOf("") }
-    val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.US) }
+    var cookiesText by remember { mutableStateOf("") }
+    val parsedMap = remember(cookiesText) { CookieInputParser.parseToMap(cookiesText) }
+    val hasSessionId = !parsedMap["sessionid"].isNullOrBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -539,212 +659,98 @@ fun SessionSheetModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("JZ Pro Session Sheet", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "${uiState.sheetEntries.size} saved record(s)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        onClick = onExportCsv,
-                        enabled = uiState.sheetEntries.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = BtnSheet),
-                        modifier = Modifier.testTag("export_csv_btn")
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("CSV")
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close")
-                    }
-                }
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                border = BorderStroke(1.dp, BorderSubtle)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Save Current Session #${uiState.sessionNumber}", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = fullName,
-                            onValueChange = { fullName = it },
-                            label = { Text("Name") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("Username") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { note = it },
-                            label = { Text("Password / Note") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        listOf("Live", "Check").forEach { st ->
-                            FilterChip(
-                                selected = status == st,
-                                onClick = { status = st },
-                                label = { Text(st) }
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            onSaveEntry(fullName, username, status, note)
-                            note = ""
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_to_sheet_confirm_btn"),
-                        colors = ButtonDefaults.buttonColors(containerColor = BtnNext)
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Save Cookies & Session to Sheet", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            if (uiState.sheetEntries.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Saved Records", style = MaterialTheme.typography.titleSmall)
-                    TextButton(onClick = onClearAll) {
-                        Text("Clear Sheet", color = CrimsonDanger)
+                    Icon(Icons.Rounded.Key, contentDescription = null, tint = EmeraldLive)
+                    Column {
+                        Text("Instagram Cookies Login", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Paste header string or JSON cookies to log in instantly",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
                     }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
                 }
             }
 
-            if (uiState.sheetEntries.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SurfaceCard, RoundedCornerShape(12.dp))
-                        .padding(18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+            OutlinedTextField(
+                value = cookiesText,
+                onValueChange = { cookiesText = it },
+                label = { Text("Paste Instagram Cookies") },
+                placeholder = { Text("sessionid=...; csrftoken=...; ds_user_id=...;") },
+                minLines = 4,
+                maxLines = 7,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cookies_login_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (parsedMap.isNotEmpty()) {
                     Text(
-                        "No entries yet. Save your active Instagram session above and export as CSV anytime.",
+                        text = if (hasSessionId) {
+                            "${parsedMap.size} cookies • sessionid ready"
+                        } else {
+                            "${parsedMap.size} cookies parsed"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (hasSessionId) EmeraldLive else CyanPrimary
+                    )
+                } else {
+                    Text(
+                        text = "Supports key=value; and JSON array",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = TextMuted
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(uiState.sheetEntries, key = { it.id }) { item ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                            border = BorderStroke(1.dp, BorderSubtle)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${item.sessionLabel} • ${item.username.ifBlank { item.fullName.ifBlank { "Unnamed" } }}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = CyanPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = item.status,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (item.status == "Live") EmeraldLive else AmberWarn
-                                    )
-                                }
-                                Text(
-                                    text = "${item.deviceName} • ${item.proxyUsed}${if (item.exitIp.isNotBlank()) " (${item.exitIp})" else ""} • ${dateFmt.format(Date(item.createdAt))}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (item.note.isNotBlank()) {
-                                    Text(
-                                        text = "Note: ${item.note}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            val rowText = "${item.username}|${item.note}|${item.cookies}"
-                                            onCopyText("Sheet Row", rowText)
-                                        }
-                                    ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Copy All")
-                                    }
-                                    if (item.cookies.isNotBlank()) {
-                                        TextButton(
-                                            onClick = { onRestoreCookies(item) }
-                                        ) {
-                                            Text("Login", color = EmeraldLive)
-                                        }
-                                        TextButton(
-                                            onClick = { onCopyText("Cookies", item.cookies) }
-                                        ) {
-                                            Text("Cookies")
-                                        }
-                                    }
-                                    IconButton(onClick = { onDeleteEntry(item.id) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete row", tint = TextMuted)
-                                    }
-                                }
-                            }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { cookiesText = onReadClipboard() },
+                        modifier = Modifier.testTag("paste_cookies_btn")
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Paste")
+                    }
+                    if (cookiesText.isNotEmpty()) {
+                        TextButton(onClick = { cookiesText = "" }) {
+                            Text("Clear", color = CrimsonDanger)
                         }
                     }
                 }
             }
+
+            Button(
+                onClick = { onLoginCookies(cookiesText) },
+                enabled = parsedMap.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = BtnSheet),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("cookies_login_start_btn")
+            ) {
+                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Login / Start Instagram", fontWeight = FontWeight.Bold)
+            }
+
             Spacer(Modifier.height(14.dp))
         }
     }

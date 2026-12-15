@@ -1,8 +1,6 @@
 package com.example.data
 
 import android.content.Context
-import android.net.Uri
-import androidx.core.content.FileProvider
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,17 +8,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.NameRegion
 import com.example.model.ProxyItem
 import com.example.model.ProxyScheme
-import com.example.model.SheetEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val Context.jzDataStore: DataStore<Preferences> by preferencesDataStore(name = "jz_pro_prefs")
 
@@ -32,11 +26,11 @@ data class PersistedSettings(
     val desktopMode: Boolean = false,
     val fingerprintShield: Boolean = true,
     val autoRotateOnNext: Boolean = true,
-    val selectedDeviceId: String = "s24_ultra",
+    val selectedDeviceId: String = "opera_s24",
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
-    val sheetEntries: List<SheetEntry> = emptyList()
+    val nameRegion: NameRegion = NameRegion.ALL
 )
 
 class JzRepository(private val context: Context) {
@@ -53,7 +47,7 @@ class JzRepository(private val context: Context) {
         val CUSTOM_UA = stringPreferencesKey("custom_ua")
         val SESSION_NUMBER = intPreferencesKey("session_number")
         val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
-        val SHEET_JSON = stringPreferencesKey("sheet_json")
+        val NAME_REGION = stringPreferencesKey("name_region")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -65,16 +59,14 @@ class JzRepository(private val context: Context) {
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoRotateOnNext = prefs[Keys.AUTO_ROTATE_NEXT] ?: true,
-            selectedDeviceId = prefs[Keys.SELECTED_DEVICE_ID] ?: "s24_ultra",
+            selectedDeviceId = prefs[Keys.SELECTED_DEVICE_ID] ?: "opera_s24",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
-            sheetEntries = decodeSheet(prefs[Keys.SHEET_JSON])
+            nameRegion = runCatching {
+                NameRegion.valueOf(prefs[Keys.NAME_REGION] ?: "ALL")
+            }.getOrDefault(NameRegion.ALL)
         )
-    }
-
-    suspend fun setHomeUrl(url: String) {
-        context.jzDataStore.edit { it[Keys.HOME_URL] = url }
     }
 
     suspend fun saveProxies(proxies: List<ProxyItem>, activeProxyId: String? = null, updateActive: Boolean = false) {
@@ -122,38 +114,8 @@ class JzRepository(private val context: Context) {
         context.jzDataStore.edit { it[Keys.SOFTWARE_RENDER] = enabled }
     }
 
-    suspend fun saveSheetEntries(entries: List<SheetEntry>) {
-        context.jzDataStore.edit { it[Keys.SHEET_JSON] = encodeSheet(entries) }
-    }
-
-    fun exportSheetCsvUri(entries: List<SheetEntry>): Uri {
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val csvFile = File(exportDir, "JZ_Pro_Sheet_$stamp.csv")
-        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-
-        val sb = StringBuilder()
-        sb.appendLine("Session,Full Name,Username,Status,Proxy,Exit IP,Device,Note,Cookies,Created At")
-        entries.forEach { e ->
-            sb.appendLine(
-                listOf(
-                    e.sessionLabel,
-                    e.fullName,
-                    e.username,
-                    e.status,
-                    e.proxyUsed,
-                    e.exitIp,
-                    e.deviceName,
-                    e.note,
-                    e.cookies,
-                    timeFmt.format(Date(e.createdAt))
-                ).joinToString(",") { cell ->
-                    "\"" + cell.replace("\"", "\"\"").replace("\n", " ") + "\""
-                }
-            )
-        }
-        csvFile.writeText(sb.toString(), Charsets.UTF_8)
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", csvFile)
+    suspend fun setNameRegion(region: NameRegion) {
+        context.jzDataStore.edit { it[Keys.NAME_REGION] = region.name }
     }
 
     private fun encodeProxies(list: List<ProxyItem>): String {
@@ -198,53 +160,6 @@ class JzRepository(private val context: Context) {
                     )
                 }
             }.filter { it.host.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun encodeSheet(list: List<SheetEntry>): String {
-        val arr = JSONArray()
-        list.forEach { e ->
-            arr.put(JSONObject().apply {
-                put("id", e.id)
-                put("sessionLabel", e.sessionLabel)
-                put("fullName", e.fullName)
-                put("username", e.username)
-                put("note", e.note)
-                put("cookies", e.cookies)
-                put("proxyUsed", e.proxyUsed)
-                put("exitIp", e.exitIp)
-                put("deviceName", e.deviceName)
-                put("status", e.status)
-                put("createdAt", e.createdAt)
-            })
-        }
-        return arr.toString()
-    }
-
-    private fun decodeSheet(json: String?): List<SheetEntry> {
-        if (json.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(json)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    add(
-                        SheetEntry(
-                            id = o.optString("id"),
-                            sessionLabel = o.optString("sessionLabel"),
-                            fullName = o.optString("fullName"),
-                            username = o.optString("username"),
-                            note = o.optString("note"),
-                            cookies = o.optString("cookies"),
-                            proxyUsed = o.optString("proxyUsed"),
-                            exitIp = o.optString("exitIp"),
-                            deviceName = o.optString("deviceName"),
-                            status = o.optString("status", "Saved"),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
-                        )
-                    )
-                }
-            }
         }.getOrDefault(emptyList())
     }
 }

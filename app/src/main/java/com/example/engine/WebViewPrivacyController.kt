@@ -52,17 +52,23 @@ object WebViewPrivacyController {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = desktopMode
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        settings.setGeolocationEnabled(false)
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.allowFileAccess = true
         settings.userAgentString = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+
+        if (desktopMode) {
+            webView.setInitialScale(0)
+        }
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -96,14 +102,15 @@ object WebViewPrivacyController {
         }
     }
 
-    fun injectCookiesForUrl(url: String, rawCookieHeader: String, onDone: () -> Unit) {
+    fun injectInstagramCookies(cookieMap: Map<String, String>, onDone: () -> Unit) {
         mainHandler.post {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
-            rawCookieHeader.split(";").forEach { pair ->
-                val trimmed = pair.trim()
-                if (trimmed.contains("=")) {
-                    cm.setCookie(url, "$trimmed; Path=/; Secure")
+            val domains = listOf("https://www.instagram.com", "https://instagram.com")
+            domains.forEach { domain ->
+                cookieMap.forEach { (key, value) ->
+                    val cleanVal = value.replace(";", "").trim()
+                    cm.setCookie(domain, "$key=$cleanVal; Domain=.instagram.com; Path=/; Secure")
                 }
             }
             cm.flush()
@@ -116,8 +123,7 @@ object WebViewPrivacyController {
         val urlsToCheck = linkedSetOf(
             "https://www.instagram.com/",
             "https://instagram.com/",
-            "https://i.instagram.com/",
-            "https://www.facebook.com/"
+            "https://i.instagram.com/"
         )
         if (!currentUrl.isNullOrBlank() && currentUrl.startsWith("http")) {
             urlsToCheck.add(currentUrl)
@@ -140,8 +146,8 @@ object WebViewPrivacyController {
         }
 
         val header = mergedMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank() || !mergedMap["c_user"].isNullOrBlank()
-        val dsUserId = mergedMap["ds_user_id"].orEmpty().ifBlank { mergedMap["c_user"].orEmpty() }
+        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank()
+        val dsUserId = mergedMap["ds_user_id"].orEmpty()
         return CookieSnapshot(
             rawCookieHeader = header,
             cookieCount = mergedMap.size,
@@ -159,6 +165,7 @@ object WebViewPrivacyController {
     ): String {
         if (!shieldEnabled) return ""
         val platformJs = JSONObject.quote(if (desktopMode) "Win32" else profile.platform)
+        val vendorJs = JSONObject.quote(if (desktopMode) "Google Inc." else profile.vendor)
         val langJs = JSONObject.quote(identity.locale)
         val seed = identity.canvasNoiseSeed
         val hw = if (desktopMode) 8 else profile.hardwareConcurrency
@@ -167,7 +174,7 @@ object WebViewPrivacyController {
         val webRtcBlock = if (blockWebRtc) {
             """
             try {
-              const blockedRtc = function() { throw new Error('WebRTC disabled by JZ Pro'); };
+              const blockedRtc = function() { throw new Error('WebRTC disabled by JZ Pro Tools'); };
               Object.defineProperty(window, 'RTCPeerConnection', { value: blockedRtc, configurable: true });
               Object.defineProperty(window, 'webkitRTCPeerConnection', { value: blockedRtc, configurable: true });
             } catch (e) {}
@@ -176,29 +183,52 @@ object WebViewPrivacyController {
 
         return """
             (function() {
+              if (window.__jzShieldApplied) return;
+              window.__jzShieldApplied = true;
               try { Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'platform', { get: () => $platformJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(navigator, 'vendor', { get: () => $vendorJs, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
               try { Object.defineProperty(navigator, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
               try {
-                if (!window.__jzCanvasPatched) {
-                  window.__jzCanvasPatched = true;
-                  const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-                  HTMLCanvasElement.prototype.toDataURL = function() {
-                    try {
-                      const ctx = this.getContext('2d');
-                      if (ctx && this.width > 0 && this.height > 0) {
-                        const shift = (($seed % 3) + 1) * 0.001;
-                        ctx.fillStyle = 'rgba(1,1,1,' + shift + ')';
-                        ctx.fillRect(0, 0, 1, 1);
-                      }
-                    } catch (err) {}
-                    return origToDataURL.apply(this, arguments);
-                  };
-                }
+                const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+                HTMLCanvasElement.prototype.toDataURL = function() {
+                  try {
+                    const ctx = this.getContext('2d');
+                    if (ctx && this.width > 0 && this.height > 0) {
+                      const shift = (($seed % 3) + 1) * 0.001;
+                      ctx.fillStyle = 'rgba(1,1,1,' + shift + ')';
+                      ctx.fillRect(0, 0, 1, 1);
+                    }
+                  } catch (err) {}
+                  return origToDataURL.apply(this, arguments);
+                };
               } catch (e) {}
               $webRtcBlock
+            })();
+        """.trimIndent()
+    }
+
+    fun buildViewportZoomJs(desktopMode: Boolean): String {
+        val content = if (desktopMode) {
+            "width=1280, initial-scale=0.35, minimum-scale=0.1, maximum-scale=6.0, user-scalable=yes"
+        } else {
+            "width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
+        }
+        return """
+            (function() {
+              try {
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (meta) {
+                  meta.setAttribute('content', '$content');
+                } else {
+                  meta = document.createElement('meta');
+                  meta.name = 'viewport';
+                  meta.content = '$content';
+                  if (document.head) document.head.appendChild(meta);
+                }
+              } catch (e) {}
             })();
         """.trimIndent()
     }

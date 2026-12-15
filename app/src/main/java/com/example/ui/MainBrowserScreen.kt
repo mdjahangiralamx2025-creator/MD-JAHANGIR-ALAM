@@ -51,7 +51,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,7 +62,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cookie
@@ -75,17 +73,20 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -155,7 +156,6 @@ import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
-import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
@@ -179,7 +179,7 @@ fun MainBrowserScreen(
 
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
-    var showSessionSheet by remember { mutableStateOf(false) }
+    var showCookiesLoginSheet by remember { mutableStateOf(false) }
     var cookieDialogSnapshot by remember { mutableStateOf<CookieSnapshot?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
@@ -212,23 +212,26 @@ fun MainBrowserScreen(
                 BrowserEffect.GoForwardWebView -> {
                     webViewInstance?.let { if (it.canGoForward()) it.goForward() }
                 }
+                BrowserEffect.ZoomInWebView -> {
+                    webViewInstance?.zoomIn()
+                }
+                BrowserEffect.ZoomOutWebView -> {
+                    webViewInstance?.zoomOut()
+                }
                 is BrowserEffect.EvaluateJs -> {
                     webViewInstance?.evaluateJavascript(effect.script, null)
-                }
-                is BrowserEffect.ShareCsvIntent -> {
-                    context.startActivity(effect.intent)
                 }
             }
         }
     }
 
     BackHandler(
-        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showSessionSheet
+        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet
     ) {
         when {
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
-            showSessionSheet -> showSessionSheet = false
+            showCookiesLoginSheet -> showCookiesLoginSheet = false
             uiState.canGoBack -> viewModel.goBack()
             uiState.isToolsHidden -> viewModel.toggleToolsHidden(false)
         }
@@ -252,9 +255,11 @@ fun MainBrowserScreen(
                     onBack = { viewModel.goBack() },
                     onForward = { viewModel.goForward() },
                     onHome = { viewModel.goHome() },
+                    onZoomOut = { viewModel.zoomOut() },
+                    onZoomIn = { viewModel.zoomIn() },
                     onCheckIp = { viewModel.checkCurrentExitIp() },
                     onOpenShield = { showDeviceSheet = true },
-                    onQuickSave = { showSessionSheet = true }
+                    onOpenTelegram = { viewModel.openTelegramChannel(context) }
                 )
             }
         }
@@ -286,6 +291,7 @@ fun MainBrowserScreen(
                         },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
+                        onOpenTelegram = { viewModel.openTelegramChannel(context) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
                         onCopyCookies = {
                             val snap = viewModel.copyActiveCookies()
@@ -304,7 +310,7 @@ fun MainBrowserScreen(
                             }
                         },
                         onClearView = { viewModel.toggleToolsHidden(true) },
-                        onOpenSheet = { showSessionSheet = true },
+                        onOpenCookiesLogin = { showCookiesLoginSheet = true },
                         onNextSession = { viewModel.runNextSessionWorkflow() },
                         onReload = { viewModel.reloadOrStop() }
                     )
@@ -371,6 +377,11 @@ fun MainBrowserScreen(
 
                                         override fun onPageFinished(view: WebView, url: String?) {
                                             super.onPageFinished(view, url)
+                                            val latest = viewModel.uiState.value
+                                            view.evaluateJavascript(
+                                                WebViewPrivacyController.buildViewportZoomJs(latest.desktopMode),
+                                                null
+                                            )
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -401,7 +412,7 @@ fun MainBrowserScreen(
                                         ) {
                                             handler.cancel()
                                             viewModel.reportPageError(
-                                                "SSL handshake blocked (Check proxy or device date/time)"
+                                                "SSL blocked — check proxy or device date/time"
                                             )
                                         }
 
@@ -473,7 +484,6 @@ fun MainBrowserScreen(
                         )
                     }
 
-                    // Diagnostic Error Card if a page/proxy fails to load
                     uiState.pageError?.let { errorMsg ->
                         Box(
                             modifier = Modifier
@@ -552,7 +562,7 @@ fun MainBrowserScreen(
                     ) {
                         Image(
                             painter = painterResource(R.drawable.jz_pro_logo),
-                            contentDescription = "JZ Pro Logo",
+                            contentDescription = "JZ Pro Tools Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(22.dp)
@@ -580,31 +590,36 @@ fun MainBrowserScreen(
             proxies = uiState.proxies,
             activeProxy = uiState.activeProxy,
             proxyEnabled = uiState.proxyEnabled,
+            isValidatingProxy = uiState.isValidatingProxy,
+            proxyValidationError = uiState.proxyValidationError,
             lastExitIp = uiState.lastExitIp,
             isCheckingIp = uiState.isCheckingIp,
             onDismiss = { showProxySheet = false },
-            onImportProxies = viewModel::importProxies,
-            onSelectProxy = { item, enable -> viewModel.selectProxyAndApply(item, enable) },
-            onDisableProxy = { viewModel.toggleProxy() },
-            onTestProxy = viewModel::testSingleProxy,
+            onVerifyAndStart = { scheme, host, port, user, pass ->
+                viewModel.verifyAndStartProxy(scheme, host, port, user, pass) {
+                    showProxySheet = false
+                }
+            },
+            onImportBulkProxies = viewModel::importProxies,
+            onSelectAndStartProxy = { item ->
+                viewModel.verifyAndActivateProxyItem(item, addToSaved = false) {
+                    showProxySheet = false
+                }
+            },
+            onDisableProxy = { viewModel.disableProxyNow() },
             onDeleteProxy = viewModel::deleteProxy,
             onClearAll = viewModel::clearAllProxies,
-            onCheckCurrentIp = { viewModel.checkCurrentExitIp() }
+            onCheckCurrentIp = { viewModel.checkCurrentExitIp() },
+            onClearError = viewModel::clearProxyValidationError
         )
     }
 
     if (showDeviceSheet) {
         DeviceAndIdentitySheet(
-            selectedDevice = uiState.selectedDevice,
-            customUserAgent = uiState.customUserAgent,
-            fingerprintShield = uiState.fingerprintShield,
-            autoRotateOnNext = uiState.autoRotateOnNext,
-            softwareRenderMode = uiState.softwareRenderMode,
-            sessionNumber = uiState.sessionNumber,
-            virtualMac = uiState.virtualIdentity.virtualMac,
-            deviceSerial = uiState.virtualIdentity.deviceSerial,
+            uiState = uiState,
             onDismiss = { showDeviceSheet = false },
             onSelectDevice = viewModel::selectDeviceProfile,
+            onSelectRegion = viewModel::setNameRegion,
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoRotate = viewModel::toggleAutoRotateOnNext,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
@@ -612,21 +627,15 @@ fun MainBrowserScreen(
         )
     }
 
-    if (showSessionSheet) {
-        SessionSheetModal(
-            uiState = uiState,
-            onDismiss = { showSessionSheet = false },
-            onSaveEntry = viewModel::saveCurrentSessionToSheet,
-            onCopyText = { label, text ->
-                viewModel.copyToClipboard(label, text)
-            },
-            onRestoreCookies = { entry ->
-                showSessionSheet = false
-                viewModel.restoreCookiesFromSheet(entry)
-            },
-            onDeleteEntry = viewModel::deleteSheetEntry,
-            onClearAll = viewModel::clearAllSheetEntries,
-            onExportCsv = viewModel::exportSheetAsCsv
+    if (showCookiesLoginSheet) {
+        CookiesLoginModal(
+            onDismiss = { showCookiesLoginSheet = false },
+            onReadClipboard = viewModel::readFromClipboard,
+            onLoginCookies = { raw ->
+                viewModel.loginWithInstagramCookies(raw) {
+                    showCookiesLoginSheet = false
+                }
+            }
         )
     }
 
@@ -666,12 +675,12 @@ fun MainBrowserScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        viewModel.copyToClipboard("JZ Pro Tools Cookies", snap.rawCookieHeader)
                         cookieDialogSnapshot = null
-                        showSessionSheet = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BtnSheet)
+                    colors = ButtonDefaults.buttonColors(containerColor = BtnCopyCookies)
                 ) {
-                    Text("Save to Sheet")
+                    Text("Copy Again")
                 }
             },
             dismissButton = {
@@ -693,6 +702,7 @@ private fun TopBrowserDock(
     onSelectQuickSite: (String) -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
+    onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
@@ -701,7 +711,7 @@ private fun TopBrowserDock(
     onAutoUser: () -> Unit,
     onToggleProxy: () -> Unit,
     onClearView: () -> Unit,
-    onOpenSheet: () -> Unit,
+    onOpenCookiesLogin: () -> Unit,
     onNextSession: () -> Unit,
     onReload: () -> Unit
 ) {
@@ -729,59 +739,79 @@ private fun TopBrowserDock(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Header row: Real JZ Pro Logo + Session Badge + Proxy/IP pill + Collapse
+            // Header row: Logo + JZ Pro Tools + Telegram Contact + Proxy IP pill + Collapse
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.75f)),
                     color = Color.Black,
                     modifier = Modifier.size(34.dp)
                 ) {
                     Image(
                         painter = painterResource(R.drawable.jz_pro_logo),
-                        contentDescription = "JZ Pro Logo",
+                        contentDescription = "JZ Pro Tools Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                        Surface(
-                            color = SurfaceElevated,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clickable(onClick = onOpenDeviceSheet)
-                                .testTag("session_badge")
-                        ) {
-                            Text(
-                                text = "S${uiState.sessionNumber} • ${uiState.selectedDevice.name.substringBefore(" ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanPrimary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
                     Text(
-                        text = "MAC ${uiState.virtualIdentity.virtualMac}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Surface(
+                        color = SurfaceElevated,
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(0.75.dp, CyanPrimary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenDeviceSheet)
+                            .testTag("session_badge")
+                    ) {
+                        Text(
+                            text = "S${uiState.sessionNumber} • ${uiState.selectedDevice.name.substringBefore("•").trim()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                // Direct Telegram Channel Contact Pill
+                Surface(
+                    color = Color(0xFF0088CC).copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color(0xFF29B6F6)),
+                    modifier = Modifier
+                        .clickable(onClick = onOpenTelegram)
+                        .testTag("header_telegram_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Join Telegram Channel",
+                            tint = Color(0xFF29B6F6),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Telegram",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                    }
                 }
 
                 // Active Proxy / IP Pill
@@ -797,9 +827,9 @@ private fun TopBrowserDock(
                         .testTag("header_proxy_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -814,14 +844,13 @@ private fun TopBrowserDock(
                             Icons.Rounded.VpnKey,
                             contentDescription = "Proxy settings",
                             tint = if (uiState.proxyEnabled) CyanPrimary else TextSecondary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = when {
                                 uiState.proxyEnabled && uiState.lastExitIp.isNotBlank() -> uiState.lastExitIp
                                 uiState.proxyEnabled && uiState.activeProxy != null -> uiState.activeProxy.host
-                                uiState.lastExitIp.isNotBlank() -> "Direct (${uiState.lastExitIp})"
-                                else -> "Proxy Setup"
+                                else -> "Proxy"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (uiState.proxyEnabled) CyanPrimary else TextSecondary,
@@ -834,7 +863,7 @@ private fun TopBrowserDock(
                 IconButton(
                     onClick = { controlsExpanded = !controlsExpanded },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .testTag("toggle_grid_btn")
                 ) {
                     Icon(
@@ -845,7 +874,7 @@ private fun TopBrowserDock(
                 }
             }
 
-            // URL Bar + Clear + Go
+            // URL Search Bar + Search Icon Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -890,8 +919,12 @@ private fun TopBrowserDock(
                                     onClick = { onSelectQuickSite("https://www.instagram.com/accounts/emailsignup/") }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Instagram Login") },
-                                    onClick = { onSelectQuickSite("https://www.instagram.com/accounts/login/") }
+                                    text = { Text("Outlook Sign Up (Mail)") },
+                                    onClick = { onSelectQuickSite("https://signup.live.com/") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Outlook Inbox") },
+                                    onClick = { onSelectQuickSite("https://outlook.live.com/mail/") }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Check IP (api.ipify.org)") },
@@ -910,8 +943,8 @@ private fun TopBrowserDock(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
                             cursorBrush = SolidColor(CyanPrimary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { onGoUrl() }),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onGoUrl() }),
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 4.dp)
@@ -954,13 +987,13 @@ private fun TopBrowserDock(
                         .testTag("go_url_button")
                 ) {
                     Icon(
-                        Icons.AutoMirrored.Rounded.Send,
+                        Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.action_go)
                     )
                 }
             }
 
-            // 3 x 4 Multi-Browser Control Grid with Real Icons, Gradients & Spring Animations
+            // 3 x 4 Multi-Browser Control Grid (Sheet replaced by Cookies Login)
             AnimatedVisibility(
                 visible = controlsExpanded,
                 enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
@@ -1026,7 +1059,7 @@ private fun TopBrowserDock(
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = "Device",
+                            label = "Opera / Dev",
                             icon = Icons.Rounded.Devices,
                             color = BtnCustomDevice,
                             tag = "btn_custom_device",
@@ -1056,11 +1089,11 @@ private fun TopBrowserDock(
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = "${stringResource(R.string.action_sheet)} (${uiState.sheetEntries.size})",
-                            icon = Icons.Rounded.TableChart,
+                            label = stringResource(R.string.action_cookies_login),
+                            icon = Icons.Rounded.Key,
                             color = BtnSheet,
-                            tag = "btn_sheet",
-                            onClick = onOpenSheet,
+                            tag = "btn_cookies_login",
+                            onClick = onOpenCookiesLogin,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
@@ -1121,11 +1154,11 @@ private fun GridActionPill(
     Surface(
         color = Color.Transparent,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
-        shadowElevation = 2.dp,
+        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+        shadowElevation = 3.dp,
         modifier = modifier
             .scale(scale)
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(10.dp))
             .background(
@@ -1143,20 +1176,21 @@ private fun GridActionPill(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1174,9 +1208,11 @@ private fun BrowserBottomBar(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onHome: () -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
     onCheckIp: () -> Unit,
     onOpenShield: () -> Unit,
-    onQuickSave: () -> Unit
+    onOpenTelegram: () -> Unit
 ) {
     Surface(
         color = SurfaceDock,
@@ -1186,7 +1222,7 @@ private fun BrowserBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1223,6 +1259,26 @@ private fun BrowserBottomBar(
                 )
             }
             IconButton(
+                onClick = onZoomOut,
+                modifier = Modifier.testTag("nav_zoom_out")
+            ) {
+                Icon(
+                    Icons.Rounded.ZoomOut,
+                    contentDescription = "Zoom out",
+                    tint = TextPrimary
+                )
+            }
+            IconButton(
+                onClick = onZoomIn,
+                modifier = Modifier.testTag("nav_zoom_in")
+            ) {
+                Icon(
+                    Icons.Rounded.ZoomIn,
+                    contentDescription = "Zoom in",
+                    tint = TextPrimary
+                )
+            }
+            IconButton(
                 onClick = onCheckIp,
                 enabled = !isCheckingIp,
                 modifier = Modifier.testTag("nav_check_ip")
@@ -1239,18 +1295,18 @@ private fun BrowserBottomBar(
             ) {
                 Icon(
                     Icons.Rounded.Shield,
-                    contentDescription = "Privacy shield & sessions",
+                    contentDescription = "Opera & Privacy Shield",
                     tint = if (shieldActive) EmeraldLive else TextMuted
                 )
             }
             IconButton(
-                onClick = onQuickSave,
-                modifier = Modifier.testTag("nav_save_sheet")
+                onClick = onOpenTelegram,
+                modifier = Modifier.testTag("nav_telegram")
             ) {
                 Icon(
-                    Icons.Rounded.BookmarkAdd,
-                    contentDescription = "Save to Sheet",
-                    tint = CoralAccent
+                    Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Telegram Channel",
+                    tint = Color(0xFF29B6F6)
                 )
             }
         }
