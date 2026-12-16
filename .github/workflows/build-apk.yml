@@ -18,6 +18,25 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Ensure google-services.json exists
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              first_char=$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \t\r\n' | head -c 1)
+              if [ "$first_char" = "{" ]; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \t\r\n' | base64 -d > app/google-services.json
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "::error::Missing app/google-services.json! Add GOOGLE_SERVICES_JSON in GitHub Repo Settings -> Secrets -> Actions, or upload app/google-services.json directly."
+              exit 1
+            fi
+          fi
+
       - name: Prepare consistent debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
