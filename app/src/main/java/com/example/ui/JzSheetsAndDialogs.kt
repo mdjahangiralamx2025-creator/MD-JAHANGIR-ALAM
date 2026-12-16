@@ -489,7 +489,7 @@ fun DeviceAndIdentitySheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Browser Profiles • v${BuildConfig.VERSION_NAME}",
+                        "Browser Profiles • ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
