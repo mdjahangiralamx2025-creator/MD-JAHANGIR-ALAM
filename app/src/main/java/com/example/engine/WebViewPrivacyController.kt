@@ -12,12 +12,14 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.model.DeviceProfile
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
+import java.util.WeakHashMap
 
 data class CookieSnapshot(
     val rawCookieHeader: String,
@@ -29,6 +31,7 @@ data class CookieSnapshot(
 object WebViewPrivacyController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scriptHandlers = WeakHashMap<WebView, ScriptHandler>()
 
     @Suppress("DEPRECATION", "RequiresFeature")
     fun configureWebViewSettings(
@@ -37,20 +40,22 @@ object WebViewPrivacyController {
         desktopMode: Boolean,
         softwareRenderMode: Boolean
     ) {
-        webView.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        webView.setBackgroundColor(Color.WHITE)
+        if (webView.layoutParams == null) {
+            webView.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        webView.setBackgroundColor(Color.rgb(11, 15, 23))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
         // LAYER_TYPE_NONE lets Chromium composite directly on GPU without extra offscreen buffer lag
-        webView.setLayerType(
-            if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
-            null
-        )
+        val targetLayer = if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
+        if (webView.layerType != targetLayer) {
+            webView.setLayerType(targetLayer, null)
+        }
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -95,6 +100,7 @@ object WebViewPrivacyController {
         shieldEnabled: Boolean,
         blockWebRtc: Boolean
     ) {
+        runCatching { scriptHandlers.remove(webView)?.remove() }
         if (!shieldEnabled) return
         val script = buildAntiCorrelationJs(
             profile = profile,
@@ -106,7 +112,8 @@ object WebViewPrivacyController {
         if (script.isBlank()) return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
-                WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+                scriptHandlers[webView] =
+                    WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
             }
         }
     }
@@ -114,40 +121,36 @@ object WebViewPrivacyController {
     fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
         mainHandler.post {
             runCatching {
-                webView?.evaluateJavascript(
-                    """
-                    (function(){
-                      try{localStorage.clear();sessionStorage.clear();}catch(e){}
-                      try{if(indexedDB&&indexedDB.databases){indexedDB.databases().then(function(dbs){dbs.forEach(function(d){try{indexedDB.deleteDatabase(d.name);}catch(e){}});});}}catch(e){}
-                      try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
-                      try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
-                    })();
-                    """.trimIndent(),
-                    null
-                )
+                webView?.apply {
+                    stopLoading()
+                    evaluateJavascript(
+                        """
+                        (function(){
+                          try{localStorage.clear();sessionStorage.clear();}catch(e){}
+                          try{if(indexedDB&&indexedDB.databases){indexedDB.databases().then(function(dbs){dbs.forEach(function(d){try{indexedDB.deleteDatabase(d.name);}catch(e){}});});}}catch(e){}
+                          try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
+                          try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
+                    clearCache(true)
+                    clearFormData()
+                    clearHistory()
+                }
             }
-            mainHandler.postDelayed({
-                runCatching {
-                    webView?.apply {
-                        stopLoading()
-                        clearCache(true)
-                        clearFormData()
-                        clearHistory()
-                    }
-                }
-                runCatching {
-                    WebStorage.getInstance().deleteAllData()
-                    WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
-                    @Suppress("DEPRECATION")
-                    WebViewDatabase.getInstance(context).clearFormData()
-                }
-                val cookieManager = CookieManager.getInstance()
-                cookieManager.removeSessionCookies(null)
-                cookieManager.removeAllCookies {
-                    cookieManager.flush()
-                    mainHandler.post { onDone() }
-                }
-            }, 140L)
+            runCatching {
+                WebStorage.getInstance().deleteAllData()
+                WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                @Suppress("DEPRECATION")
+                WebViewDatabase.getInstance(context).clearFormData()
+            }
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeSessionCookies(null)
+            cookieManager.removeAllCookies {
+                cookieManager.flush()
+                mainHandler.post { onDone() }
+            }
         }
     }
 

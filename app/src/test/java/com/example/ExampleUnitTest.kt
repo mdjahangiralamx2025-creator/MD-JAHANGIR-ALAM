@@ -14,8 +14,10 @@ class ExampleUnitTest {
 
   @Test
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
-    val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13")
-    assertEquals("Firefox • Redmi 13", profile.name)
+    assertEquals(10, DeviceProfileCatalog.browsers.size)
+    assertEquals(20, DeviceProfileCatalog.phones.size)
+    val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13_pro")
+    assertEquals("Firefox • Redmi Note 13 Pro", profile.name)
     assertTrue(profile.mobileUserAgent.contains("Firefox/"))
   }
 }

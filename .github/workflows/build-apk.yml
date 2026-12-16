@@ -35,11 +35,14 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon --no-build-cache --no-configuration-cache
-          cp app/build/outputs/apk/debug/app-debug.apk JZ_Pro.apk
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "VERSION_NAME=${VERSION_NAME}" >> $GITHUB_ENV
+          mkdir -p apk
+          cp app/build/outputs/apk/debug/app-debug.apk "apk/JZ_Tools_Pro_${VERSION_NAME}.apk"
 
       - name: Upload JZ Pro APK
         uses: actions/upload-artifact@v4
         with:
-          name: JZ-Pro-APK
-          path: JZ_Pro.apk
+          name: JZ-Tools-Pro-${{ env.VERSION_NAME }}
+          path: apk/JZ_Tools_Pro_${{ env.VERSION_NAME }}.apk
           retention-days: 30

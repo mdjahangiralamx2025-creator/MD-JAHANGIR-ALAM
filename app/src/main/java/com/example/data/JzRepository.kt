@@ -24,8 +24,8 @@ data class PersistedSettings(
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
     val fingerprintShield: Boolean = true,
-    val autoMac10sEnabled: Boolean = true,
-    val autoIp10sEnabled: Boolean = true,
+    val autoMacOnDeleteEnabled: Boolean = true,
+    val autoMac10sEnabled: Boolean = false,
     val selectedBrowserId: String = "opera",
     val selectedPhoneId: String = "s24_ultra",
     val customUserAgent: String = "",
@@ -43,8 +43,8 @@ class JzRepository(private val context: Context) {
         val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
         val DESKTOP_MODE = booleanPreferencesKey("desktop_mode")
         val FINGERPRINT_SHIELD = booleanPreferencesKey("fingerprint_shield")
+        val AUTO_MAC_ON_DELETE = booleanPreferencesKey("auto_mac_on_delete")
         val AUTO_MAC_10S = booleanPreferencesKey("auto_mac_10s")
-        val AUTO_IP_10S = booleanPreferencesKey("auto_ip_10s")
         val SELECTED_BROWSER_ID = stringPreferencesKey("selected_browser_id")
         val SELECTED_PHONE_ID = stringPreferencesKey("selected_phone_id")
         val CUSTOM_UA = stringPreferencesKey("custom_ua")
@@ -61,8 +61,8 @@ class JzRepository(private val context: Context) {
             proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
-            autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: true,
-            autoIp10sEnabled = prefs[Keys.AUTO_IP_10S] ?: true,
+            autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
+            autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
             selectedBrowserId = prefs[Keys.SELECTED_BROWSER_ID] ?: "opera",
             selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID] ?: "s24_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
@@ -98,12 +98,12 @@ class JzRepository(private val context: Context) {
         context.jzDataStore.edit { it[Keys.FINGERPRINT_SHIELD] = enabled }
     }
 
-    suspend fun setAutoMac10s(enabled: Boolean) {
-        context.jzDataStore.edit { it[Keys.AUTO_MAC_10S] = enabled }
+    suspend fun setAutoMacOnDelete(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_MAC_ON_DELETE] = enabled }
     }
 
-    suspend fun setAutoIp10s(enabled: Boolean) {
-        context.jzDataStore.edit { it[Keys.AUTO_IP_10S] = enabled }
+    suspend fun setAutoMac10s(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_MAC_10S] = enabled }
     }
 
     suspend fun setBrowserId(browserId: String, customUa: String? = null) {

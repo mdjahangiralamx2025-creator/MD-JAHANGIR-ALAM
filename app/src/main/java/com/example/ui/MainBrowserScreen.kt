@@ -84,7 +84,6 @@ import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,7 +98,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +130,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
-import com.example.engine.CookieSnapshot
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
 import com.example.model.DeviceProfileCatalog
@@ -174,7 +171,6 @@ fun MainBrowserScreen(
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCookiesLoginSheet by remember { mutableStateOf(false) }
-    var cookieDialogSnapshot by remember { mutableStateOf<CookieSnapshot?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -291,12 +287,7 @@ fun MainBrowserScreen(
                         onOpenDeviceSheet = { showDeviceSheet = true },
                         onOpenTelegram = { viewModel.openTelegramChannel(context) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
-                        onCopyCookies = {
-                            val snap = viewModel.copyActiveCookies()
-                            if (snap.rawCookieHeader.isNotBlank()) {
-                                cookieDialogSnapshot = snap
-                            }
-                        },
+                        onCopyCookies = { viewModel.copyActiveCookies() },
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
                         onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
@@ -336,7 +327,7 @@ fun MainBrowserScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color.White)
+                        .background(ObsidianBg)
                 ) {
                     key(uiState.webViewEpoch) {
                         AndroidView(
@@ -659,7 +650,6 @@ fun MainBrowserScreen(
             proxies = uiState.proxies,
             activeProxy = uiState.activeProxy,
             proxyEnabled = uiState.proxyEnabled,
-            autoIp10sEnabled = uiState.autoIp10sEnabled,
             isValidatingProxy = uiState.isValidatingProxy,
             proxyValidationError = uiState.proxyValidationError,
             lastExitIp = uiState.lastExitIp,
@@ -680,7 +670,6 @@ fun MainBrowserScreen(
             onDeleteProxy = viewModel::deleteProxy,
             onClearAll = viewModel::clearAllProxies,
             onCheckCurrentIp = { viewModel.checkCurrentExitIp() },
-            onToggleAutoIp10s = viewModel::toggleAutoIp10s,
             onClearError = viewModel::clearProxyValidationError
         )
     }
@@ -693,6 +682,7 @@ fun MainBrowserScreen(
             onSelectPhone = viewModel::selectPhone,
             onSelectRandomPhone = viewModel::selectRandomPhone,
             onToggleShield = viewModel::toggleFingerprintShield,
+            onToggleAutoMacOnDelete = viewModel::toggleAutoMacOnDelete,
             onToggleAutoMac10s = viewModel::toggleAutoMac10s,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
             onSelectSession = viewModel::switchSessionNumber
@@ -706,58 +696,6 @@ fun MainBrowserScreen(
             onLoginCookies = { raw ->
                 viewModel.loginWithInstagramCookies(raw) {
                     showCookiesLoginSheet = false
-                }
-            }
-        )
-    }
-
-    cookieDialogSnapshot?.let { snap ->
-        AlertDialog(
-            onDismissRequest = { cookieDialogSnapshot = null },
-            containerColor = SurfaceDock,
-            title = {
-                Text(
-                    text = if (snap.hasSessionId) "Live Session Cookies Copied" else "Cookies Copied (${snap.cookieCount})",
-                    style = MaterialTheme.typography.titleMedium
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (snap.dsUserId.isNotBlank()) {
-                        Text(
-                            text = "Account ID (ds_user_id): ${snap.dsUserId}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldLive
-                        )
-                    }
-                    Surface(
-                        color = SurfaceCard,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BorderSubtle)
-                    ) {
-                        Text(
-                            text = snap.rawCookieHeader.take(360) + if (snap.rawCookieHeader.length > 360) "..." else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.copyToClipboard("JZ Pro Tools Cookies", snap.rawCookieHeader)
-                        cookieDialogSnapshot = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BtnCopyCookies)
-                ) {
-                    Text("Copy Again")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { cookieDialogSnapshot = null }) {
-                    Text("Close")
                 }
             }
         )
