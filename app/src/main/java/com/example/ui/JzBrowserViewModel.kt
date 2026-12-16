@@ -788,23 +788,37 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun extractAndCopyTwoFactorKey(onResult: (String) -> Unit) {
+    fun extractAndCopyTwoFactorKey() {
         val wv = webViewRef
         if (wv == null) {
-            onResult("")
+            _effects.tryEmit(BrowserEffect.ShowMessage("Open Instagram 2FA setup page first"))
             return
         }
-        wv.evaluateJavascript(com.example.engine.TotpGenerator.JS_EXTRACT_2FA_KEY) { rawResult ->
-            val cleaned = rawResult
-                ?.trim()
-                ?.removeSurrounding("\"")
-                ?.let { com.example.engine.TotpGenerator.normalizeSecret(it) }
-                .orEmpty()
-            if (cleaned.length >= 16) {
+        wv.evaluateJavascript(com.example.engine.TwoFactorKeyExtractor.JS_EXTRACT_2FA_KEY) { rawResult ->
+            val raw = rawResult?.trim()?.removeSurrounding("\"").orEmpty()
+            val cleaned = com.example.engine.TwoFactorKeyExtractor.cleanKeyCandidate(raw)
+            if (cleaned.isNotEmpty()) {
                 copyToClipboard("2FA Secret Key", cleaned)
-                _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: ${cleaned.take(8)}..."))
+                _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: $cleaned"))
+            } else {
+                _effects.tryEmit(
+                    BrowserEffect.ShowMessage("2FA key (12-32 chars) not visible yet — open Authentication app key step")
+                )
             }
-            onResult(cleaned)
+        }
+    }
+
+    fun copyFromWebBridge(rawText: String) {
+        val cleanKey = com.example.engine.TwoFactorKeyExtractor.cleanKeyCandidate(rawText)
+        if (cleanKey.isNotEmpty()) {
+            copyToClipboard("2FA Secret Key", cleanKey)
+            _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: $cleanKey"))
+        } else {
+            val trimmed = rawText.trim()
+            if (trimmed.isNotEmpty()) {
+                copyToClipboard("JZ Tools Pro", trimmed)
+                _effects.tryEmit(BrowserEffect.ShowMessage("Copied: ${trimmed.take(24)}"))
+            }
         }
     }
 

@@ -169,10 +169,7 @@ import com.example.ui.theme.TextSecondary
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MainBrowserScreen(
-    viewModel: JzBrowserViewModel,
-    isAdmin: Boolean = false,
-    onOpenAdminKeys: () -> Unit = {},
-    onSignOut: () -> Unit = {}
+    viewModel: JzBrowserViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -182,7 +179,6 @@ fun MainBrowserScreen(
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCookiesLoginSheet by remember { mutableStateOf(false) }
-    var twoFactorDialogSecret by remember { mutableStateOf<String?>(null) }
     var cookieDialogSnapshot by remember { mutableStateOf<CookieSnapshot?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
@@ -229,10 +225,9 @@ fun MainBrowserScreen(
     }
 
     BackHandler(
-        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet || twoFactorDialogSecret != null
+        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet
     ) {
         when {
-            twoFactorDialogSecret != null -> twoFactorDialogSecret = null
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
             showCookiesLoginSheet -> showCookiesLoginSheet = false
@@ -280,7 +275,6 @@ fun MainBrowserScreen(
                 ) {
                     TopBrowserDock(
                         uiState = uiState,
-                        isAdmin = isAdmin,
                         showQuickSitesMenu = showQuickSitesMenu,
                         onToggleQuickSites = { showQuickSitesMenu = it },
                         onUrlChange = viewModel::onUrlInputChange,
@@ -295,7 +289,6 @@ fun MainBrowserScreen(
                         },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
-                        onOpenAdminKeys = onOpenAdminKeys,
                         onOpenTelegram = { viewModel.openTelegramChannel(context) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
                         onCopyCookies = {
@@ -307,11 +300,7 @@ fun MainBrowserScreen(
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
                         onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
-                        onOpenTwoFactorHelper = {
-                            viewModel.extractAndCopyTwoFactorKey { extracted ->
-                                twoFactorDialogSecret = extracted
-                            }
-                        },
+                        onCopyTwoFactorKey = { viewModel.extractAndCopyTwoFactorKey() },
                         onOpenUsernameChanger = {
                             focusManager.clearFocus()
                             viewModel.openUsernameChanger()
@@ -358,6 +347,12 @@ fun MainBrowserScreen(
                             factory = { ctx ->
                                 WebView(ctx).apply {
                                     webViewInstance = this
+                                    addJavascriptInterface(
+                                        com.example.engine.JzWebClipboardBridge { copied ->
+                                            viewModel.copyFromWebBridge(copied)
+                                        },
+                                        "JzClipboardBridge"
+                                    )
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageStarted(
@@ -395,6 +390,12 @@ fun MainBrowserScreen(
                                                 WebViewPrivacyController.buildViewportZoomJs(latest.desktopMode),
                                                 null
                                             )
+                                            if (url?.contains("instagram.com", ignoreCase = true) == true) {
+                                                view.evaluateJavascript(
+                                                    com.example.engine.TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
+                                                    null
+                                                )
+                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -412,6 +413,12 @@ fun MainBrowserScreen(
                                             isReload: Boolean
                                         ) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
+                                            if (url?.contains("instagram.com", ignoreCase = true) == true) {
+                                                view.evaluateJavascript(
+                                                    com.example.engine.TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
+                                                    null
+                                                )
+                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -656,19 +663,7 @@ fun MainBrowserScreen(
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoRotate = viewModel::toggleAutoRotateOnNext,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
-            onSelectSession = viewModel::switchSessionNumber,
-            onSignOut = onSignOut
-        )
-    }
-
-    twoFactorDialogSecret?.let { secret ->
-        TwoFactorHelperDialog(
-            initialSecret = secret,
-            onDismiss = { twoFactorDialogSecret = null },
-            onCopyText = { label, value ->
-                viewModel.copyToClipboard(label, value)
-                viewModel.showMessage("$label copied!")
-            }
+            onSelectSession = viewModel::switchSessionNumber
         )
     }
 
@@ -740,7 +735,6 @@ fun MainBrowserScreen(
 @Composable
 private fun TopBrowserDock(
     uiState: BrowserUiState,
-    isAdmin: Boolean,
     showQuickSitesMenu: Boolean,
     onToggleQuickSites: (Boolean) -> Unit,
     onUrlChange: (String) -> Unit,
@@ -748,14 +742,13 @@ private fun TopBrowserDock(
     onSelectQuickSite: (String) -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
-    onOpenAdminKeys: () -> Unit,
     onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleTwoFactor: () -> Unit,
-    onOpenTwoFactorHelper: () -> Unit,
+    onCopyTwoFactorKey: () -> Unit,
     onOpenUsernameChanger: () -> Unit,
     onToggleProxy: () -> Unit,
     onClearView: () -> Unit,
@@ -837,36 +830,6 @@ private fun TopBrowserDock(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
-                    }
-                }
-
-                if (isAdmin) {
-                    Surface(
-                        color = EmeraldLive.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, EmeraldLive),
-                        modifier = Modifier
-                            .clickable(onClick = onOpenAdminKeys)
-                            .testTag("header_admin_keys_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Key,
-                                contentDescription = "Admin Keys",
-                                tint = EmeraldLive,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "Keys",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.5.sp,
-                                color = Color.White
-                            )
-                        }
                     }
                 }
 
@@ -982,7 +945,7 @@ private fun TopBrowserDock(
                     active = true,
                     activeColor = AmberWarn,
                     tag = "btn_copy_2fa_key",
-                    onClick = onOpenTwoFactorHelper,
+                    onClick = onCopyTwoFactorKey,
                     modifier = Modifier.weight(1f)
                 )
                 TopToggleChip(
