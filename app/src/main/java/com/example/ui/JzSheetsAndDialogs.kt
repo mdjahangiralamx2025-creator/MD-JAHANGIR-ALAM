@@ -465,7 +465,8 @@ fun DeviceAndIdentitySheet(
     onToggleShield: (Boolean) -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
-    onSelectSession: (Int) -> Unit
+    onSelectSession: (Int) -> Unit,
+    onSignOut: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customUaText by remember(uiState.customUserAgent) { mutableStateOf(uiState.customUserAgent) }
@@ -577,7 +578,7 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            Text("Select Browser (Opera / Brave / Chrome / Safari)", style = MaterialTheme.typography.titleSmall)
+            Text("Select Browser (Opera / Firefox / Brave / Safari / Vivo)", style = MaterialTheme.typography.titleSmall)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -641,6 +642,16 @@ fun DeviceAndIdentitySheet(
                 ) {
                     Text("Apply")
                 }
+            }
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onSignOut()
+                },
+                border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sign Out / Switch Google Account", color = CrimsonDanger)
             }
             Spacer(Modifier.height(14.dp))
         }

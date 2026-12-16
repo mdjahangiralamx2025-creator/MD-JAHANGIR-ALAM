@@ -169,7 +169,10 @@ import com.example.ui.theme.TextSecondary
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MainBrowserScreen(
-    viewModel: JzBrowserViewModel
+    viewModel: JzBrowserViewModel,
+    isAdmin: Boolean = false,
+    onOpenAdminKeys: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -179,6 +182,7 @@ fun MainBrowserScreen(
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCookiesLoginSheet by remember { mutableStateOf(false) }
+    var twoFactorDialogSecret by remember { mutableStateOf<String?>(null) }
     var cookieDialogSnapshot by remember { mutableStateOf<CookieSnapshot?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
@@ -225,9 +229,10 @@ fun MainBrowserScreen(
     }
 
     BackHandler(
-        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet
+        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet || twoFactorDialogSecret != null
     ) {
         when {
+            twoFactorDialogSecret != null -> twoFactorDialogSecret = null
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
             showCookiesLoginSheet -> showCookiesLoginSheet = false
@@ -275,6 +280,7 @@ fun MainBrowserScreen(
                 ) {
                     TopBrowserDock(
                         uiState = uiState,
+                        isAdmin = isAdmin,
                         showQuickSitesMenu = showQuickSitesMenu,
                         onToggleQuickSites = { showQuickSitesMenu = it },
                         onUrlChange = viewModel::onUrlInputChange,
@@ -289,6 +295,7 @@ fun MainBrowserScreen(
                         },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
+                        onOpenAdminKeys = onOpenAdminKeys,
                         onOpenTelegram = { viewModel.openTelegramChannel(context) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
                         onCopyCookies = {
@@ -300,6 +307,11 @@ fun MainBrowserScreen(
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
                         onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
+                        onOpenTwoFactorHelper = {
+                            viewModel.extractAndCopyTwoFactorKey { extracted ->
+                                twoFactorDialogSecret = extracted
+                            }
+                        },
                         onOpenUsernameChanger = {
                             focusManager.clearFocus()
                             viewModel.openUsernameChanger()
@@ -644,7 +656,19 @@ fun MainBrowserScreen(
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoRotate = viewModel::toggleAutoRotateOnNext,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
-            onSelectSession = viewModel::switchSessionNumber
+            onSelectSession = viewModel::switchSessionNumber,
+            onSignOut = onSignOut
+        )
+    }
+
+    twoFactorDialogSecret?.let { secret ->
+        TwoFactorHelperDialog(
+            initialSecret = secret,
+            onDismiss = { twoFactorDialogSecret = null },
+            onCopyText = { label, value ->
+                viewModel.copyToClipboard(label, value)
+                viewModel.showMessage("$label copied!")
+            }
         )
     }
 
@@ -716,6 +740,7 @@ fun MainBrowserScreen(
 @Composable
 private fun TopBrowserDock(
     uiState: BrowserUiState,
+    isAdmin: Boolean,
     showQuickSitesMenu: Boolean,
     onToggleQuickSites: (Boolean) -> Unit,
     onUrlChange: (String) -> Unit,
@@ -723,12 +748,14 @@ private fun TopBrowserDock(
     onSelectQuickSite: (String) -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
+    onOpenAdminKeys: () -> Unit,
     onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleTwoFactor: () -> Unit,
+    onOpenTwoFactorHelper: () -> Unit,
     onOpenUsernameChanger: () -> Unit,
     onToggleProxy: () -> Unit,
     onClearView: () -> Unit,
@@ -810,6 +837,36 @@ private fun TopBrowserDock(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
+                    }
+                }
+
+                if (isAdmin) {
+                    Surface(
+                        color = EmeraldLive.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, EmeraldLive),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenAdminKeys)
+                            .testTag("header_admin_keys_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Key,
+                                contentDescription = "Admin Keys",
+                                tint = EmeraldLive,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "Keys",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.5.sp,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -904,14 +961,14 @@ private fun TopBrowserDock(
                 }
             }
 
-            // Compact Top Quick Actions: 2FA Auto Redirect Toggle + Direct 1-Tap Username Changer
+            // Compact Top Quick Actions: 2FA Auto + 1-Tap 2FA Key Copy/OTP + Direct Username Changer
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TopToggleChip(
-                    label = if (uiState.autoTwoFactorEnabled) "2FA Auto: ON" else "2FA Auto: OFF",
+                    label = if (uiState.autoTwoFactorEnabled) "2FA: ON" else "2FA: OFF",
                     icon = Icons.Rounded.VerifiedUser,
                     active = uiState.autoTwoFactorEnabled,
                     activeColor = EmeraldLive,
@@ -920,7 +977,16 @@ private fun TopBrowserDock(
                     modifier = Modifier.weight(1f)
                 )
                 TopToggleChip(
-                    label = "Username Changer",
+                    label = "2FA Key",
+                    icon = Icons.Rounded.Key,
+                    active = true,
+                    activeColor = AmberWarn,
+                    tag = "btn_copy_2fa_key",
+                    onClick = onOpenTwoFactorHelper,
+                    modifier = Modifier.weight(1f)
+                )
+                TopToggleChip(
+                    label = "Username",
                     icon = Icons.Rounded.ManageAccounts,
                     active = true,
                     activeColor = CyanPrimary,

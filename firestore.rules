@@ -1,0 +1,159 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isSignedIn() &&
+        request.auth.token.email == 'mdjahangiralamx2025@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdminEmail() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidAdminMarker(data, adminUid) {
+      return data.uid is string &&
+        data.uid == adminUid &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidLicense(data) {
+      return data.keyCode is string &&
+        data.keyCode.size() >= 4 &&
+        data.keyCode.size() <= 64 &&
+        data.keyCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.mode in ['PHONE', 'PC'] &&
+        data.status in ['UNUSED', 'ACTIVE', 'BLOCKED'] &&
+        data.boundUid is string &&
+        data.boundUid.size() <= 128 &&
+        data.boundDeviceId is string &&
+        data.boundDeviceId.size() <= 128 &&
+        (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 80)) &&
+        data.createdByUid is string &&
+        data.createdByUid.size() >= 1 &&
+        data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time &&
+        (!('activatedAt' in data) || (data.activatedAt is timestamp && data.activatedAt <= request.time));
+    }
+
+    function isValidUserRecord(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.activeLicenseKey is string &&
+        data.activeLicenseKey.size() <= 64 &&
+        data.deviceId is string &&
+        data.deviceId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && request.auth.uid == adminUid && isValidId(adminUid);
+      allow list: if false;
+      allow create: if isBootstrappedAdminEmail() &&
+        request.auth.uid == adminUid &&
+        isValidId(adminUid) &&
+        isValidAdminMarker(incoming(), adminUid) &&
+        incoming().keys().hasAll(['uid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'createdAt', 'updatedAt']);
+      allow update: if isBootstrappedAdminEmail() &&
+        request.auth.uid == adminUid &&
+        isValidId(adminUid) &&
+        isValidAdminMarker(incoming(), adminUid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if false;
+    }
+
+    match /licenses/{licenseKey} {
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(licenseKey) &&
+        (resource == null || existing().status == 'UNUSED' || existing().boundUid == request.auth.uid)
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(licenseKey) &&
+        isValidLicense(incoming()) &&
+        incoming().keyCode == licenseKey &&
+        incoming().status == 'UNUSED' &&
+        incoming().boundUid == '' &&
+        incoming().boundDeviceId == '' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().keys().hasAll(['keyCode', 'mode', 'status', 'boundUid', 'boundDeviceId', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['keyCode', 'mode', 'status', 'boundUid', 'boundDeviceId', 'deviceLabel', 'createdByUid', 'createdAt', 'updatedAt', 'activatedAt']);
+
+      allow update: if isSignedIn() &&
+        isValidId(licenseKey) &&
+        isValidLicense(incoming()) &&
+        incoming().keyCode == existing().keyCode &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'status', 'boundUid', 'boundDeviceId', 'deviceLabel', 'updatedAt', 'activatedAt'])) ||
+          (existing().status == 'UNUSED' &&
+            incoming().status == 'ACTIVE' &&
+            incoming().mode == existing().mode &&
+            incoming().boundUid == request.auth.uid &&
+            incoming().boundDeviceId.size() >= 6 &&
+            incoming().activatedAt is timestamp &&
+            incoming().activatedAt <= request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'boundUid', 'boundDeviceId', 'deviceLabel', 'activatedAt', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(licenseKey);
+    }
+
+    match /users/{userId} {
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == userId && isValidId(userId));
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidUserRecord(incoming(), userId) &&
+        incoming().keys().hasAll(['userId', 'activeLicenseKey', 'deviceId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'activeLicenseKey', 'deviceId', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidUserRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['activeLicenseKey', 'deviceId', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

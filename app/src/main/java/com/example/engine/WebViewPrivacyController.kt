@@ -114,33 +114,40 @@ object WebViewPrivacyController {
     fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
         mainHandler.post {
             runCatching {
-                webView?.apply {
-                    stopLoading()
-                    clearCache(true)
-                    clearFormData()
-                    clearHistory()
-                    evaluateJavascript(
-                        """
-                        try{localStorage.clear();sessionStorage.clear();}catch(e){}
-                        try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
-                        try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
-                        """.trimIndent(),
-                        null
-                    )
+                webView?.evaluateJavascript(
+                    """
+                    (function(){
+                      try{localStorage.clear();sessionStorage.clear();}catch(e){}
+                      try{if(indexedDB&&indexedDB.databases){indexedDB.databases().then(function(dbs){dbs.forEach(function(d){try{indexedDB.deleteDatabase(d.name);}catch(e){}});});}}catch(e){}
+                      try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
+                      try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
+                    })();
+                    """.trimIndent(),
+                    null
+                )
+            }
+            mainHandler.postDelayed({
+                runCatching {
+                    webView?.apply {
+                        stopLoading()
+                        clearCache(true)
+                        clearFormData()
+                        clearHistory()
+                    }
                 }
-            }
-            runCatching {
-                WebStorage.getInstance().deleteAllData()
-                WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
-                @Suppress("DEPRECATION")
-                WebViewDatabase.getInstance(context).clearFormData()
-            }
-            val cookieManager = CookieManager.getInstance()
-            cookieManager.removeSessionCookies(null)
-            cookieManager.removeAllCookies {
-                cookieManager.flush()
-                mainHandler.post { onDone() }
-            }
+                runCatching {
+                    WebStorage.getInstance().deleteAllData()
+                    WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                    @Suppress("DEPRECATION")
+                    WebViewDatabase.getInstance(context).clearFormData()
+                }
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeSessionCookies(null)
+                cookieManager.removeAllCookies {
+                    cookieManager.flush()
+                    mainHandler.post { onDone() }
+                }
+            }, 140L)
         }
     }
 
@@ -226,7 +233,24 @@ object WebViewPrivacyController {
         val mem = if (desktopMode) 8 else profile.deviceMemoryGb
         val touchPoints = if (desktopMode) 0 else 5
 
-        val chromeOrSafariPatch = if (isIosSafari || isDesktopMac) {
+        val scrW = if (desktopMode) 1920 else profile.screenWidth
+        val scrH = if (desktopMode) 1080 else profile.screenHeight
+        val dpr = if (desktopMode) 1.0f else profile.dpr
+        val canvasSeed = identity.canvasNoiseSeed
+
+        val (webglVendor, webglRenderer) = when {
+            isIosSafari -> "Apple Inc." to "Apple GPU"
+            isDesktopMac -> "Apple Inc." to "Apple M2"
+            desktopMode -> "Google Inc. (Intel)" to "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+            profile.name.contains("Pixel", ignoreCase = true) -> "Google Inc. (ARM)" to "ANGLE (ARM, Mali-G715, OpenGL ES 3.2)"
+            profile.name.contains("Redmi", ignoreCase = true) -> "Google Inc. (ARM)" to "ANGLE (ARM, Mali-G610 MC6, OpenGL ES 3.2)"
+            else -> "Google Inc. (Qualcomm)" to "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)"
+        }
+        val glVendorJs = JSONObject.quote(webglVendor)
+        val glRendererJs = JSONObject.quote(webglRenderer)
+
+        val isFirefox = profile.name.contains("Firefox", ignoreCase = true)
+        val chromeOrSafariPatch = if (isIosSafari || isDesktopMac || isFirefox) {
             "try { if ('userAgentData' in navigator) Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (e) {}"
         } else {
             val chPlatform = JSONObject.quote(if (desktopMode) "Windows" else "Android")
@@ -235,6 +259,7 @@ object WebViewPrivacyController {
                 profile.name.contains("Opera", ignoreCase = true) -> "Opera"
                 profile.name.contains("Edge", ignoreCase = true) -> "Microsoft Edge"
                 profile.name.contains("Brave", ignoreCase = true) -> "Brave"
+                profile.name.contains("Vivaldi", ignoreCase = true) -> "Vivaldi"
                 profile.name.contains("Samsung", ignoreCase = true) -> "Samsung Internet"
                 else -> "Google Chrome"
             }
@@ -259,6 +284,15 @@ object WebViewPrivacyController {
             } catch (e) {}
             """.trimIndent()
         }
+
+        val desktopTouchMask = if (desktopMode) {
+            """
+            try {
+              if ('ontouchstart' in window) { delete window.ontouchstart; }
+              Object.defineProperty(window, 'ontouchstart', { get: () => undefined, configurable: true });
+            } catch (e) {}
+            """.trimIndent()
+        } else ""
 
         val webRtcIceSanitizer = if (blockWebRtc) {
             """
@@ -289,6 +323,51 @@ object WebViewPrivacyController {
               try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => $touchPoints, configurable: true }); } catch (e) {}
               try { Object.defineProperty(Navigator.prototype, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
               try { Object.defineProperty(Navigator.prototype, 'languages', { get: () => [$langJs, $langShortJs], configurable: true }); } catch (e) {}
+              try {
+                Object.defineProperty(window, 'devicePixelRatio', { get: () => $dpr, configurable: true });
+                Object.defineProperty(Screen.prototype, 'width', { get: () => $scrW, configurable: true });
+                Object.defineProperty(Screen.prototype, 'height', { get: () => $scrH, configurable: true });
+                Object.defineProperty(Screen.prototype, 'availWidth', { get: () => $scrW, configurable: true });
+                Object.defineProperty(Screen.prototype, 'availHeight', { get: () => ${scrH - 40}, configurable: true });
+                Object.defineProperty(Screen.prototype, 'colorDepth', { get: () => 24, configurable: true });
+                Object.defineProperty(Screen.prototype, 'pixelDepth', { get: () => 24, configurable: true });
+              } catch (e) {}
+              try {
+                const seed = $canvasSeed;
+                const shiftR = (seed % 3) - 1;
+                const shiftG = ((seed >> 2) % 3) - 1;
+                const shiftB = ((seed >> 4) % 3) - 1;
+                const origToDataUrl = HTMLCanvasElement.prototype.toDataURL;
+                HTMLCanvasElement.prototype.toDataURL = function() {
+                  try {
+                    if (this.width > 16 && this.height > 16 && this.width <= 512 && this.height <= 512) {
+                      const ctx = this.getContext('2d');
+                      if (ctx) {
+                        const img = ctx.getImageData(0, 0, 2, 2);
+                        img.data[0] = (img.data[0] + shiftR + 256) % 256;
+                        img.data[1] = (img.data[1] + shiftG + 256) % 256;
+                        img.data[2] = (img.data[2] + shiftB + 256) % 256;
+                        ctx.putImageData(img, 0, 0);
+                      }
+                    }
+                  } catch (e) {}
+                  return origToDataUrl.apply(this, arguments);
+                };
+              } catch (e) {}
+              try {
+                const patchGl = function(proto) {
+                  if (!proto || !proto.getParameter) return;
+                  const orig = proto.getParameter;
+                  proto.getParameter = function(param) {
+                    if (param === 37445) return $glVendorJs;
+                    if (param === 37446) return $glRendererJs;
+                    return orig.apply(this, arguments);
+                  };
+                };
+                patchGl(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+                patchGl(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+              } catch (e) {}
+              $desktopTouchMask
               $chromeOrSafariPatch
               $webRtcIceSanitizer
             })();

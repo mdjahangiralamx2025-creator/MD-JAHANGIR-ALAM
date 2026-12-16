@@ -348,13 +348,18 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val wv = webViewRef
         hasRedirectedThisSession = false
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
-            val target = normalizeUrl(uiState.value.currentUrl.ifBlank { "https://www.instagram.com/" })
+            val cur = uiState.value.currentUrl
+            val cleanTarget = if (cur.isBlank() || isChallengeOrSuspendedUrl(cur)) {
+                "https://www.instagram.com/"
+            } else {
+                normalizeUrl(cur)
+            }
             _transient.update {
                 it.copy(
                     activeCookiePreview = null,
                     pageError = null,
-                    currentUrl = target,
-                    urlInput = target,
+                    currentUrl = cleanTarget,
+                    urlInput = cleanTarget,
                     webViewEpoch = if (reloadAfter) it.webViewEpoch + 1 else it.webViewEpoch
                 )
             }
@@ -378,9 +383,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun rotateVirtualMacAndIdentity() {
         hasRedirectedThisSession = false
         val newIdentity = IdentityGenerator.randomVirtualIdentity(uiState.value.selectedDevice.id)
+        val cur = uiState.value.currentUrl
+        val resetTarget = if (isChallengeOrSuspendedUrl(cur)) "https://www.instagram.com/" else cur
         _transient.update {
             it.copy(
                 virtualIdentity = newIdentity,
+                currentUrl = resetTarget,
+                urlInput = resetTarget,
                 pageError = null,
                 webViewEpoch = it.webViewEpoch + 1
             )
@@ -388,6 +397,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         _effects.tryEmit(
             BrowserEffect.ShowMessage("New MAC & ID: ${newIdentity.virtualMac} • ${newIdentity.deviceSerial}")
         )
+    }
+
+    private fun isChallengeOrSuspendedUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("/suspended") ||
+            lower.contains("/challenge") ||
+            lower.contains("/checkpoint")
     }
 
     fun toggleDesktopMode() {
@@ -770,6 +786,30 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }.onFailure {
             _effects.tryEmit(BrowserEffect.ShowMessage("Channel: https://t.me/EasyIncomeJobs"))
         }
+    }
+
+    fun extractAndCopyTwoFactorKey(onResult: (String) -> Unit) {
+        val wv = webViewRef
+        if (wv == null) {
+            onResult("")
+            return
+        }
+        wv.evaluateJavascript(com.example.engine.TotpGenerator.JS_EXTRACT_2FA_KEY) { rawResult ->
+            val cleaned = rawResult
+                ?.trim()
+                ?.removeSurrounding("\"")
+                ?.let { com.example.engine.TotpGenerator.normalizeSecret(it) }
+                .orEmpty()
+            if (cleaned.length >= 16) {
+                copyToClipboard("2FA Secret Key", cleaned)
+                _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: ${cleaned.take(8)}..."))
+            }
+            onResult(cleaned)
+        }
+    }
+
+    fun showMessage(text: String) {
+        _effects.tryEmit(BrowserEffect.ShowMessage(text))
     }
 
     fun copyToClipboard(label: String, text: String) {
