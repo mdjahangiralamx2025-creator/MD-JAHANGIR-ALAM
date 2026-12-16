@@ -24,8 +24,10 @@ data class PersistedSettings(
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
     val fingerprintShield: Boolean = true,
-    val autoRotateOnNext: Boolean = true,
-    val selectedDeviceId: String = "opera_s24",
+    val autoMac10sEnabled: Boolean = true,
+    val autoIp10sEnabled: Boolean = true,
+    val selectedBrowserId: String = "opera",
+    val selectedPhoneId: String = "s24_ultra",
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
@@ -41,8 +43,10 @@ class JzRepository(private val context: Context) {
         val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
         val DESKTOP_MODE = booleanPreferencesKey("desktop_mode")
         val FINGERPRINT_SHIELD = booleanPreferencesKey("fingerprint_shield")
-        val AUTO_ROTATE_NEXT = booleanPreferencesKey("auto_rotate_next")
-        val SELECTED_DEVICE_ID = stringPreferencesKey("selected_device_id")
+        val AUTO_MAC_10S = booleanPreferencesKey("auto_mac_10s")
+        val AUTO_IP_10S = booleanPreferencesKey("auto_ip_10s")
+        val SELECTED_BROWSER_ID = stringPreferencesKey("selected_browser_id")
+        val SELECTED_PHONE_ID = stringPreferencesKey("selected_phone_id")
         val CUSTOM_UA = stringPreferencesKey("custom_ua")
         val SESSION_NUMBER = intPreferencesKey("session_number")
         val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
@@ -57,8 +61,10 @@ class JzRepository(private val context: Context) {
             proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
-            autoRotateOnNext = prefs[Keys.AUTO_ROTATE_NEXT] ?: true,
-            selectedDeviceId = prefs[Keys.SELECTED_DEVICE_ID] ?: "opera_s24",
+            autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: true,
+            autoIp10sEnabled = prefs[Keys.AUTO_IP_10S] ?: true,
+            selectedBrowserId = prefs[Keys.SELECTED_BROWSER_ID] ?: "opera",
+            selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID] ?: "s24_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
@@ -92,14 +98,24 @@ class JzRepository(private val context: Context) {
         context.jzDataStore.edit { it[Keys.FINGERPRINT_SHIELD] = enabled }
     }
 
-    suspend fun setAutoRotateOnNext(enabled: Boolean) {
-        context.jzDataStore.edit { it[Keys.AUTO_ROTATE_NEXT] = enabled }
+    suspend fun setAutoMac10s(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_MAC_10S] = enabled }
     }
 
-    suspend fun setDeviceProfile(deviceId: String, customUa: String? = null) {
+    suspend fun setAutoIp10s(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_IP_10S] = enabled }
+    }
+
+    suspend fun setBrowserId(browserId: String, customUa: String? = null) {
         context.jzDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_DEVICE_ID] = deviceId
+            prefs[Keys.SELECTED_BROWSER_ID] = browserId
             if (customUa != null) prefs[Keys.CUSTOM_UA] = customUa
+        }
+    }
+
+    suspend fun setPhoneId(phoneId: String) {
+        context.jzDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_PHONE_ID] = phoneId
         }
     }
 

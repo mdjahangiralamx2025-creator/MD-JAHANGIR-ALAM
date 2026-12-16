@@ -1,16 +1,21 @@
 package com.example
 
+import com.example.engine.TwoFactorKeyExtractor
+import com.example.model.DeviceProfileCatalog
 import org.junit.Assert.*
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
   @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
+  fun twoFactorKey_preservesExactSpaces() {
+    val input = "  P7MT   HWBP   PTIX NQFX  "
+    assertEquals("P7MT HWBP PTIX NQFX", TwoFactorKeyExtractor.cleanKeyCandidate(input))
+  }
+
+  @Test
+  fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
+    val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13")
+    assertEquals("Firefox • Redmi 13", profile.name)
+    assertTrue(profile.mobileUserAgent.contains("Firefox/"))
   }
 }

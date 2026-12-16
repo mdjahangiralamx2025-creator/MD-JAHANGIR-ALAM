@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.annotation.DrawableRes
+import com.example.R
 import java.util.UUID
 
 enum class ProxyScheme(val prefix: String, val label: String) {
@@ -34,6 +36,32 @@ data class ProxyItem(
     }
 }
 
+data class BrowserBrand(
+    val id: String,
+    val name: String,
+    val shortName: String,
+    @DrawableRes val logoRes: Int,
+    val desktopUa: String,
+    val uaSuffix: String = ""
+)
+
+data class PhoneDeviceSpec(
+    val id: String,
+    val name: String,
+    val shortName: String,
+    val androidVersion: String,
+    val modelCode: String,
+    val isIos: Boolean = false,
+    val isDesktopOnly: Boolean = false,
+    val platform: String,
+    val vendor: String,
+    val screenWidth: Int,
+    val screenHeight: Int,
+    val dpr: Float,
+    val hardwareConcurrency: Int,
+    val deviceMemoryGb: Int
+)
+
 data class DeviceProfile(
     val id: String,
     val name: String,
@@ -47,7 +75,9 @@ data class DeviceProfile(
     val dpr: Float,
     val hardwareConcurrency: Int,
     val deviceMemoryGb: Int,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val browserId: String = "opera",
+    val phoneId: String = "s24_ultra"
 )
 
 data class VirtualIdentity(
@@ -64,268 +94,49 @@ object DeviceProfileCatalog {
     private const val CHROME_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val SAFARI_DESKTOP_MAC =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+    private const val FIREFOX_DESKTOP_WIN =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+    private const val EDGE_DESKTOP_WIN =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
 
-    val presets: List<DeviceProfile> = listOf(
-        DeviceProfile(
-            id = "opera_s24",
-            name = "Opera • Galaxy S24 Ultra",
-            osBadge = "Opera 85 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36 OPR/85.1.4480.82110",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 915,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 12
-        ),
-        DeviceProfile(
-            id = "brave_pixel9",
-            name = "Brave • Pixel 9 Pro",
-            osBadge = "Brave 1.73 • Android 15",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 915,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 16
-        ),
-        DeviceProfile(
-            id = "chrome_s24",
-            name = "Chrome • Galaxy S24",
-            osBadge = "Chrome 131 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 384,
-            screenHeight = 854,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "safari_iphone16",
-            name = "Safari • iPhone 16 Pro",
-            osBadge = "Safari 18.2 • iOS 18",
-            mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
-            desktopUserAgent = SAFARI_DESKTOP_MAC,
-            platform = "iPhone",
-            vendor = "Apple Computer, Inc.",
-            screenWidth = 402,
-            screenHeight = 874,
-            dpr = 3.0f,
-            hardwareConcurrency = 6,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "safari_iphone15",
-            name = "Safari • iPhone 15",
-            osBadge = "Safari 17.7 • iOS 17",
-            mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.7 Mobile/15E148 Safari/604.1",
-            desktopUserAgent = SAFARI_DESKTOP_MAC,
-            platform = "iPhone",
-            vendor = "Apple Computer, Inc.",
-            screenWidth = 393,
-            screenHeight = 852,
-            dpr = 3.0f,
-            hardwareConcurrency = 6,
-            deviceMemoryGb = 6
-        ),
-        DeviceProfile(
-            id = "opera_gx_op12",
-            name = "Opera GX • OnePlus 12",
-            osBadge = "Opera GX • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; CPH2583) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.100 Mobile Safari/537.36 OPR/84.0.4446.81200",
-            desktopUserAgent = OPERA_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 919,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 16
-        ),
-        DeviceProfile(
-            id = "samsung_internet",
-            name = "Samsung Internet • S24",
-            osBadge = "SBrowser 27 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 915,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 12
-        ),
-        DeviceProfile(
-            id = "edge_xiaomi",
-            name = "Edge • Xiaomi 14 Pro",
-            osBadge = "Edge 131 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; 23116PN5BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.2903.78",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 12
-        ),
-        DeviceProfile(
-            id = "chrome_redmi",
-            name = "Chrome • Redmi Note 13 Pro",
-            osBadge = "Chrome 130 • Android 13",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 13; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
-            dpr = 2.75f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "opera_desktop",
-            name = "Opera One • Windows 11 PC",
-            osBadge = "Opera 115 Desktop",
-            mobileUserAgent = OPERA_DESKTOP_WIN,
-            desktopUserAgent = OPERA_DESKTOP_WIN,
-            platform = "Win32",
-            vendor = "Google Inc.",
-            screenWidth = 1920,
-            screenHeight = 1080,
-            dpr = 1.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 16
-        ),
-        DeviceProfile(
-            id = "firefox_s24",
-            name = "Firefox • Galaxy S24",
-            osBadge = "Firefox 133 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0",
-            desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-            platform = "Linux armv8l",
-            vendor = "",
-            screenWidth = 412,
-            screenHeight = 915,
-            dpr = 3.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "firefox_desktop",
-            name = "Firefox • Windows 11 PC",
-            osBadge = "Firefox 133 Desktop",
-            mobileUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-            desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-            platform = "Win32",
-            vendor = "",
-            screenWidth = 1920,
-            screenHeight = 1080,
-            dpr = 1.0f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 16
-        ),
-        DeviceProfile(
-            id = "duckduckgo_android",
-            name = "DuckDuckGo • Galaxy A55",
-            osBadge = "DDG Privacy • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-A556B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 892,
-            dpr = 2.625f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "vivaldi_pixel8",
-            name = "Vivaldi • Pixel 8",
-            osBadge = "Vivaldi 7.0 • Android 15",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36 Vivaldi/7.0.3505.84",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 915,
-            dpr = 2.625f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "vivo_browser",
-            name = "Vivo Browser • Vivo V30",
-            osBadge = "VivoBrowser 17 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; V2318) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36 VivoBrowser/17.1.10.0",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
-            dpr = 2.75f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "oppo_browser",
-            name = "Oppo Browser • Reno 12",
-            osBadge = "HeyTap • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; CPH2625) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36 HeyTapBrowser/45.10.2.1",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
-            dpr = 2.75f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 12
-        ),
-        DeviceProfile(
-            id = "realme_browser",
-            name = "Realme UI • Realme 12 Pro",
-            osBadge = "Realme • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; RMX3842) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 393,
-            screenHeight = 873,
-            dpr = 2.75f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        ),
-        DeviceProfile(
-            id = "chrome_a55",
-            name = "Chrome • Galaxy A55 5G",
-            osBadge = "Chrome 131 • Android 14",
-            mobileUserAgent = "Mozilla/5.0 (Linux; Android 14; SM-A556E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36",
-            desktopUserAgent = CHROME_DESKTOP_WIN,
-            platform = "Linux armv8l",
-            vendor = "Google Inc.",
-            screenWidth = 412,
-            screenHeight = 892,
-            dpr = 2.625f,
-            hardwareConcurrency = 8,
-            deviceMemoryGb = 8
-        )
+    val browsers: List<BrowserBrand> = listOf(
+        BrowserBrand("opera", "Opera", "Opera", R.drawable.ic_browser_opera, OPERA_DESKTOP_WIN, " OPR/85.1.4480.82110"),
+        BrowserBrand("chrome", "Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("brave", "Brave", "Brave", R.drawable.ic_browser_brave, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("safari", "Safari", "Safari", R.drawable.ic_browser_safari, SAFARI_DESKTOP_MAC, ""),
+        BrowserBrand("firefox", "Firefox", "Firefox", R.drawable.ic_browser_firefox, FIREFOX_DESKTOP_WIN, ""),
+        BrowserBrand("edge", "Edge", "Edge", R.drawable.ic_browser_edge, EDGE_DESKTOP_WIN, " EdgA/131.0.2903.78"),
+        BrowserBrand("samsung", "Samsung", "Samsung", R.drawable.ic_browser_samsung, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("ddg", "DuckDuckGo", "DuckDuck", R.drawable.ic_browser_ddg, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("vivaldi", "Vivaldi", "Vivaldi", R.drawable.ic_browser_vivaldi, CHROME_DESKTOP_WIN, " Vivaldi/7.0.3505.84"),
+        BrowserBrand("opera_gx", "Opera GX", "Opera GX", R.drawable.ic_browser_opera_gx, OPERA_DESKTOP_WIN, " OPR/84.0.4446.81200"),
+        BrowserBrand("vivo", "Vivo", "Vivo", R.drawable.ic_browser_vivo, CHROME_DESKTOP_WIN, " VivoBrowser/17.1.10.0"),
+        BrowserBrand("oppo", "Oppo", "Oppo", R.drawable.ic_browser_oppo, CHROME_DESKTOP_WIN, " HeyTapBrowser/45.10.2.1"),
+        BrowserBrand("realme", "Realme", "Realme", R.drawable.ic_browser_realme, CHROME_DESKTOP_WIN, "")
     )
 
-    fun findOrDefault(id: String, customUa: String): DeviceProfile {
-        if (id == "custom" && customUa.isNotBlank()) {
+    val phones: List<PhoneDeviceSpec> = listOf(
+        PhoneDeviceSpec("s24_ultra", "Galaxy S24 Ultra", "S24 Ultra", "14", "SM-S928B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
+        PhoneDeviceSpec("a55", "Galaxy A55 5G", "Galaxy A55", "14", "SM-A556E", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 892, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
+        PhoneDeviceSpec("iphone_16", "iPhone 16 Pro", "iPhone 16", "18_2", "iPhone17,1", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 402, screenHeight = 874, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 8),
+        PhoneDeviceSpec("iphone_15", "iPhone 15", "iPhone 15", "17_7", "iPhone15,4", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 393, screenHeight = 852, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 6),
+        PhoneDeviceSpec("pixel_9", "Pixel 9 Pro", "Pixel 9", "15", "Pixel 9 Pro", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
+        PhoneDeviceSpec("pixel_8", "Pixel 8", "Pixel 8", "15", "Pixel 8", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
+        PhoneDeviceSpec("xiaomi_14", "Xiaomi 14 Pro", "Xiaomi 14", "14", "23116PN5BC", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
+        PhoneDeviceSpec("redmi_13", "Redmi Note 13 Pro", "Redmi 13", "13", "2312DRA50G", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
+        PhoneDeviceSpec("oneplus_12", "OnePlus 12", "OnePlus 12", "14", "CPH2583", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 919, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
+        PhoneDeviceSpec("vivo_v30", "Vivo V30", "Vivo V30", "14", "V2318", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
+        PhoneDeviceSpec("oppo_reno12", "Oppo Reno 12", "Reno 12", "14", "CPH2625", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 12),
+        PhoneDeviceSpec("realme_12", "Realme 12 Pro", "Realme 12", "14", "RMX3842", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
+        PhoneDeviceSpec("win11_pc", "Windows 11 PC", "Win 11 PC", "10", "Win64", isDesktopOnly = true, platform = "Win32", vendor = "Google Inc.", screenWidth = 1920, screenHeight = 1080, dpr = 1.0f, hardwareConcurrency = 8, deviceMemoryGb = 16)
+    )
+
+    fun buildProfile(browserId: String, phoneId: String, customUa: String = ""): DeviceProfile {
+        if (browserId == "custom" && customUa.isNotBlank()) {
             return DeviceProfile(
                 id = "custom",
-                name = "Custom Browser UA",
+                name = "Custom UA",
                 osBadge = "Custom",
                 mobileUserAgent = customUa,
                 desktopUserAgent = OPERA_DESKTOP_WIN,
@@ -336,9 +147,55 @@ object DeviceProfileCatalog {
                 dpr = 3.0f,
                 hardwareConcurrency = 8,
                 deviceMemoryGb = 8,
-                isCustom = true
+                isCustom = true,
+                browserId = "custom",
+                phoneId = phoneId
             )
         }
-        return presets.firstOrNull { it.id == id } ?: presets.first()
+        val browser = browsers.firstOrNull { it.id == browserId } ?: browsers.first()
+        val phone = phones.firstOrNull { it.id == phoneId } ?: phones.first()
+
+        val mobileUa = when {
+            phone.isDesktopOnly -> browser.desktopUa
+            browser.id == "firefox" && phone.isIos ->
+                "Mozilla/5.0 (iPhone; CPU iPhone OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"
+            browser.id == "firefox" ->
+                "Mozilla/5.0 (Android ${phone.androidVersion}; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
+            browser.id == "safari" || phone.isIos -> {
+                val osVerDot = phone.androidVersion.replace("_", ".")
+                "Mozilla/5.0 (iPhone; CPU iPhone OS ${if (phone.isIos) phone.androidVersion else "18_2"} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${if (phone.isIos) osVerDot else "18.2"} Mobile/15E148 Safari/604.1"
+            }
+            browser.id == "samsung" ->
+                "Mozilla/5.0 (Linux; Android ${phone.androidVersion}; ${phone.modelCode}) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36"
+            else ->
+                "Mozilla/5.0 (Linux; Android ${phone.androidVersion}; ${phone.modelCode}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36${browser.uaSuffix}"
+        }
+
+        val effectivePlatform = if (browser.id == "safari" && !phone.isIos && !phone.isDesktopOnly) "iPhone" else phone.platform
+        val effectiveVendor = when {
+            browser.id == "firefox" -> ""
+            browser.id == "safari" || phone.isIos -> "Apple Computer, Inc."
+            else -> phone.vendor
+        }
+
+        return DeviceProfile(
+            id = "${browser.id}_${phone.id}",
+            name = "${browser.shortName} • ${phone.shortName}",
+            osBadge = if (phone.isDesktopOnly) "${browser.shortName} Desktop" else "${browser.shortName} • ${phone.shortName}",
+            mobileUserAgent = mobileUa,
+            desktopUserAgent = browser.desktopUa,
+            platform = effectivePlatform,
+            vendor = effectiveVendor,
+            screenWidth = phone.screenWidth,
+            screenHeight = phone.screenHeight,
+            dpr = phone.dpr,
+            hardwareConcurrency = phone.hardwareConcurrency,
+            deviceMemoryGb = phone.deviceMemoryGb,
+            browserId = browser.id,
+            phoneId = phone.id
+        )
     }
+
+    fun findBrowser(id: String): BrowserBrand = browsers.firstOrNull { it.id == id } ?: browsers.first()
+    fun findPhone(id: String): PhoneDeviceSpec = phones.firstOrNull { it.id == id } ?: phones.first()
 }

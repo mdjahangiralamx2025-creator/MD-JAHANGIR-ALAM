@@ -1,11 +1,12 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,17 +22,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,10 +63,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
@@ -87,6 +93,7 @@ fun ProxyManagerSheet(
     proxies: List<ProxyItem>,
     activeProxy: ProxyItem?,
     proxyEnabled: Boolean,
+    autoIp10sEnabled: Boolean,
     isValidatingProxy: Boolean,
     proxyValidationError: String?,
     lastExitIp: String,
@@ -99,6 +106,7 @@ fun ProxyManagerSheet(
     onDeleteProxy: (String) -> Unit,
     onClearAll: () -> Unit,
     onCheckCurrentIp: () -> Unit,
+    onToggleAutoIp10s: (Boolean) -> Unit,
     onClearError: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -135,7 +143,7 @@ fun ProxyManagerSheet(
                         text = if (proxyEnabled && activeProxy != null) {
                             "Active: ${activeProxy.displayAddress}"
                         } else {
-                            "Direct / TunnelBear VPN Mode (Proxy OFF)"
+                            "Direct / VPN Mode (Proxy OFF)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (proxyEnabled) EmeraldLive else TextSecondary
@@ -192,7 +200,34 @@ fun ProxyManagerSheet(
                 }
             }
 
-            // Validation Error Banner (Wrong/Incorrect Proxy)
+            // Auto 10s Proxy IP Rotation Toggle
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto IP Change (Every 10s)", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Cycles saved proxies every 10s when Proxy is ON and 2+ proxies are saved",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = autoIp10sEnabled,
+                        onCheckedChange = onToggleAutoIp10s
+                    )
+                }
+            }
+
+            // Validation Error Banner
             if (!proxyValidationError.isNullOrBlank()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CrimsonDanger.copy(alpha = 0.16f)),
@@ -217,8 +252,13 @@ fun ProxyManagerSheet(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onClearError, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = Color.White)
+                        IconButton(onClick = onClearError) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Dismiss",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -239,7 +279,6 @@ fun ProxyManagerSheet(
                 }
             }
 
-            // Separate Server, Port, Username, Password Boxes (no distracting placeholder popups on tap)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = host,
@@ -461,9 +500,11 @@ fun ProxyManagerSheet(
 fun DeviceAndIdentitySheet(
     uiState: BrowserUiState,
     onDismiss: () -> Unit,
-    onSelectDevice: (String, String?) -> Unit,
+    onSelectBrowser: (String, String?) -> Unit,
+    onSelectPhone: (String) -> Unit,
+    onSelectRandomPhone: () -> Unit,
     onToggleShield: (Boolean) -> Unit,
-    onToggleAutoRotate: (Boolean) -> Unit,
+    onToggleAutoMac10s: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
     onSelectSession: (Int) -> Unit
 ) {
@@ -489,11 +530,11 @@ fun DeviceAndIdentitySheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Browser Profiles • ${BuildConfig.VERSION_NAME}",
+                        "Browser & Phone • ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        "Virtual MAC: ${uiState.virtualIdentity.virtualMac} • ${uiState.virtualIdentity.deviceSerial}",
+                        "MAC: ${uiState.virtualIdentity.virtualMac} • ${uiState.virtualIdentity.deviceSerial}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CyanPrimary
                     )
@@ -534,14 +575,14 @@ fun DeviceAndIdentitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Rotate Browser on Next", style = MaterialTheme.typography.titleSmall)
+                            Text("Auto MAC Change (Every 10s)", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Switches browser/device profile & proxy when tapping Next",
+                                "Rotates Virtual MAC, Serial & Canvas ID every 10 seconds",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                         }
-                        Switch(checked = uiState.autoRotateOnNext, onCheckedChange = onToggleAutoRotate)
+                        Switch(checked = uiState.autoMac10sEnabled, onCheckedChange = onToggleAutoMac10s)
                     }
                     HorizontalDivider(color = BorderSubtle)
                     Row(
@@ -577,47 +618,144 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            Text("Select Browser (Opera / Firefox / Brave / Safari / Vivo)", style = MaterialTheme.typography.titleSmall)
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(DeviceProfileCatalog.presets, key = { it.id }) { preset ->
-                    val active = uiState.selectedDevice.id == preset.id
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (active) SurfaceElevated else SurfaceCard
-                        ),
-                        border = BorderStroke(1.dp, if (active) CyanPrimary else BorderSubtle),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectDevice(preset.id, null) }
+            // Real Logo Browser Selector Grid
+            Text("Select Browser", style = MaterialTheme.typography.titleSmall)
+            val browserRows = remember { DeviceProfileCatalog.browsers.chunked(3) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                browserRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.PhoneAndroid,
-                                contentDescription = null,
-                                tint = if (active) CyanPrimary else TextSecondary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(preset.name, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${preset.osBadge} • ${preset.screenWidth}x${preset.screenHeight} • ${preset.deviceMemoryGb}GB",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
+                        rowItems.forEach { browser ->
+                            val selected = uiState.selectedBrowserId == browser.id
+                            Surface(
+                                color = if (selected) SurfaceElevated else SurfaceCard,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) CyanPrimary else BorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .clickable { onSelectBrowser(browser.id, null) }
+                                    .testTag("browser_btn_${browser.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(browser.logoRes),
+                                        contentDescription = browser.name,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = browser.shortName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) CyanPrimary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
-                            if (active) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = CyanPrimary)
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Selectable Phone Models + Random Phone Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Select Phone Model", style = MaterialTheme.typography.titleSmall)
+                Button(
+                    onClick = onSelectRandomPhone,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BtnSheet),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("random_phone_btn")
+                ) {
+                    Icon(
+                        Icons.Rounded.Shuffle,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("Random Phone", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            val phoneRows = remember { DeviceProfileCatalog.phones.chunked(2) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                phoneRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowItems.forEach { phone ->
+                            val selected = uiState.selectedPhoneId == phone.id
+                            Surface(
+                                color = if (selected) SurfaceElevated else SurfaceCard,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) EmeraldLive else BorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .clickable { onSelectPhone(phone.id) }
+                                    .testTag("phone_btn_${phone.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = if (selected) EmeraldLive else TextSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = phone.shortName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) EmeraldLive else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${phone.screenWidth}x${phone.screenHeight} • ${phone.deviceMemoryGb}GB",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = TextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -636,7 +774,7 @@ fun DeviceAndIdentitySheet(
                     modifier = Modifier.weight(1f)
                 )
                 Button(
-                    onClick = { onSelectDevice("custom", customUaText.trim()) },
+                    onClick = { onSelectBrowser("custom", customUaText.trim()) },
                     enabled = customUaText.isNotBlank()
                 ) {
                     Text("Apply")
@@ -755,7 +893,7 @@ fun CookiesLoginModal(
                     .height(48.dp)
                     .testTag("cookies_login_start_btn")
             ) {
-                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Login / Start Instagram", fontWeight = FontWeight.Bold)
             }

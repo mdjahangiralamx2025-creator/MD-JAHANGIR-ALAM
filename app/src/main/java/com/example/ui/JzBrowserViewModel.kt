@@ -13,6 +13,7 @@ import com.example.data.JzRepository
 import com.example.engine.CookieSnapshot
 import com.example.engine.ProxyCheckResult
 import com.example.engine.ProxyNetworkEngine
+import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfile
@@ -22,6 +23,7 @@ import com.example.model.ProxyItem
 import com.example.model.ProxyParser
 import com.example.model.ProxyScheme
 import com.example.model.VirtualIdentity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -52,10 +55,13 @@ data class BrowserUiState(
     val proxyValidationError: String? = null,
     val desktopMode: Boolean = false,
     val fingerprintShield: Boolean = true,
-    val autoRotateOnNext: Boolean = true,
+    val autoMac10sEnabled: Boolean = true,
+    val autoIp10sEnabled: Boolean = true,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val selectedDevice: DeviceProfile = DeviceProfileCatalog.presets.first(),
+    val selectedBrowserId: String = "opera",
+    val selectedPhoneId: String = "s24_ultra",
+    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("opera", "s24_ultra"),
     val customUserAgent: String = "",
     val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
     val sessionNumber: Int = 1,
@@ -65,7 +71,7 @@ data class BrowserUiState(
 )
 
 sealed interface BrowserEffect {
-    data class ShowMessage(val text: String) : BrowserEffect
+    data class ShowTopStatus(val text: String) : BrowserEffect
     data class LoadUrl(val url: String) : BrowserEffect
     data object ReloadWebView : BrowserEffect
     data object GoBackWebView : BrowserEffect
@@ -82,6 +88,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
         const val URL_ACCOUNT_OVERVIEW =
             "https://accountscenter.instagram.com/account_overview/"
+        private const val AUTO_ROTATE_INTERVAL_MS = 10_000L
     }
 
     private val repository = JzRepository(application.applicationContext)
@@ -115,9 +122,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     ) { persisted, t ->
         val activeProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
             ?: persisted.proxies.firstOrNull()
-        val device = DeviceProfileCatalog.findOrDefault(
-            persisted.selectedDeviceId,
-            persisted.customUserAgent
+        val device = DeviceProfileCatalog.buildProfile(
+            browserId = persisted.selectedBrowserId,
+            phoneId = persisted.selectedPhoneId,
+            customUa = persisted.customUserAgent
         )
         BrowserUiState(
             urlInput = t.urlInput,
@@ -137,9 +145,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             proxyValidationError = t.proxyValidationError,
             desktopMode = persisted.desktopMode,
             fingerprintShield = persisted.fingerprintShield,
-            autoRotateOnNext = persisted.autoRotateOnNext,
+            autoMac10sEnabled = persisted.autoMac10sEnabled,
+            autoIp10sEnabled = persisted.autoIp10sEnabled,
             softwareRenderMode = persisted.softwareRenderMode,
             autoTwoFactorEnabled = persisted.autoTwoFactorEnabled,
+            selectedBrowserId = persisted.selectedBrowserId,
+            selectedPhoneId = persisted.selectedPhoneId,
             selectedDevice = device,
             customUserAgent = persisted.customUserAgent,
             virtualIdentity = t.virtualIdentity,
@@ -169,6 +180,54 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 val res = ProxyNetworkEngine.applyWebViewProxy(savedProxy, true)
                 if (res.success) {
                     _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1, pageError = null) }
+                }
+            }
+        }
+
+        // Silent 10-second Auto MAC & Identity rotation without reloading WebView forms
+        viewModelScope.launch {
+            while (isActive) {
+                delay(AUTO_ROTATE_INTERVAL_MS)
+                val state = uiState.value
+                if (state.autoMac10sEnabled) {
+                    val rotated = IdentityGenerator.randomVirtualIdentity(state.selectedDevice.id)
+                    _transient.update { it.copy(virtualIdentity = rotated) }
+                    if (state.fingerprintShield) {
+                        _effects.tryEmit(
+                            BrowserEffect.EvaluateJs(
+                                WebViewPrivacyController.buildDynamicIdentityRefreshJs(rotated)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Silent 10-second Auto Proxy IP rotation when Proxy is ON and 2+ proxies are saved
+        viewModelScope.launch {
+            while (isActive) {
+                delay(AUTO_ROTATE_INTERVAL_MS)
+                val state = uiState.value
+                if (state.autoIp10sEnabled &&
+                    state.proxyEnabled &&
+                    state.proxies.size >= 2 &&
+                    !state.isValidatingProxy
+                ) {
+                    val curIdx = state.proxies.indexOfFirst { it.id == state.activeProxy?.id }
+                    val nextProxy = state.proxies[(curIdx + 1) % state.proxies.size]
+                    val check = ProxyNetworkEngine.checkExitIp(nextProxy)
+                    if (check.success) {
+                        val apply = ProxyNetworkEngine.applyWebViewProxy(nextProxy, true)
+                        if (apply.success) {
+                            repository.setProxyState(true, nextProxy.id)
+                            _transient.update {
+                                it.copy(
+                                    lastExitIp = check.ipAddress,
+                                    proxyValidationError = null
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -279,7 +338,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 _effects.tryEmit(BrowserEffect.LoadUrl(URL_TWO_FACTOR_DARK))
-                _effects.tryEmit(BrowserEffect.ShowMessage("Account active — opening 2FA Security"))
             }
         }
     }
@@ -363,7 +421,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     webViewEpoch = if (reloadAfter) it.webViewEpoch + 1 else it.webViewEpoch
                 )
             }
-            _effects.tryEmit(BrowserEffect.ShowMessage("All data, cookies & cache wiped clean"))
         }
     }
 
@@ -372,10 +429,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         _transient.update { it.copy(activeCookiePreview = snap) }
         if (snap.rawCookieHeader.isNotBlank()) {
             copyToClipboard("JZ Tools Pro Cookies", snap.rawCookieHeader)
-            val tag = if (snap.hasSessionId) "LIVE sessionid copied" else "${snap.cookieCount} cookies copied"
-            _effects.tryEmit(BrowserEffect.ShowMessage(tag))
         } else {
-            _effects.tryEmit(BrowserEffect.ShowMessage("No Instagram cookies found yet — log in first"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("No Instagram cookies yet"))
         }
         return snap
     }
@@ -394,9 +449,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 webViewEpoch = it.webViewEpoch + 1
             )
         }
-        _effects.tryEmit(
-            BrowserEffect.ShowMessage("New MAC & ID: ${newIdentity.virtualMac} • ${newIdentity.deviceSerial}")
-        )
     }
 
     private fun isChallengeOrSuspendedUrl(url: String): Boolean {
@@ -411,11 +463,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val next = !uiState.value.desktopMode
             repository.setDesktopMode(next)
             _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1, pageError = null) }
-            _effects.tryEmit(
-                BrowserEffect.ShowMessage(
-                    if (next) "Desktop Mode ON (Pinch or tap +/- to zoom)" else "Mobile Mode ON"
-                )
-            )
         }
     }
 
@@ -423,11 +470,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.setSoftwareRenderMode(enabled)
             _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1, pageError = null) }
-            _effects.tryEmit(
-                BrowserEffect.ShowMessage(
-                    if (enabled) "Emulator Software Render ON" else "Hardware GPU Render ON"
-                )
-            )
         }
     }
 
@@ -436,22 +478,21 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val next = !uiState.value.autoTwoFactorEnabled
             hasRedirectedThisSession = false
             repository.setAutoTwoFactor(next)
-            _effects.tryEmit(
-                BrowserEffect.ShowMessage(
-                    if (next) "2FA Auto ON (opens 2FA after signup/login)" else "2FA Auto OFF"
-                )
-            )
             if (next) {
                 onPageNavigatedCheck(uiState.value.currentUrl)
             }
         }
     }
 
-    fun selectDeviceProfile(deviceId: String, customUa: String? = null) {
+    fun selectBrowser(browserId: String, customUa: String? = null) {
         viewModelScope.launch {
-            repository.setDeviceProfile(deviceId, customUa)
-            val effectiveUa = customUa ?: uiState.value.customUserAgent
-            val profile = DeviceProfileCatalog.findOrDefault(deviceId, effectiveUa)
+            repository.setBrowserId(browserId, customUa)
+            val state = uiState.value
+            val profile = DeviceProfileCatalog.buildProfile(
+                browserId = browserId,
+                phoneId = state.selectedPhoneId,
+                customUa = customUa ?: state.customUserAgent
+            )
             val rotatedIdentity = IdentityGenerator.randomVirtualIdentity(profile.id)
             _transient.update {
                 it.copy(
@@ -460,23 +501,56 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     pageError = null
                 )
             }
-            _effects.tryEmit(BrowserEffect.ShowMessage("Browser: ${profile.name}"))
         }
+    }
+
+    fun selectPhone(phoneId: String) {
+        viewModelScope.launch {
+            repository.setPhoneId(phoneId)
+            val state = uiState.value
+            val browserId = if (state.selectedBrowserId == "custom") "opera" else state.selectedBrowserId
+            if (state.selectedBrowserId == "custom") {
+                repository.setBrowserId(browserId)
+            }
+            val profile = DeviceProfileCatalog.buildProfile(
+                browserId = browserId,
+                phoneId = phoneId,
+                customUa = state.customUserAgent
+            )
+            val rotatedIdentity = IdentityGenerator.randomVirtualIdentity(profile.id)
+            _transient.update {
+                it.copy(
+                    virtualIdentity = rotatedIdentity,
+                    webViewEpoch = it.webViewEpoch + 1,
+                    pageError = null
+                )
+            }
+        }
+    }
+
+    fun selectRandomPhone() {
+        val candidates = DeviceProfileCatalog.phones.filterNot { it.isDesktopOnly }
+        val pool = candidates.filterNot { it.id == uiState.value.selectedPhoneId }.ifEmpty { candidates }
+        val picked = pool.random()
+        selectPhone(picked.id)
     }
 
     fun toggleFingerprintShield(enabled: Boolean) {
         viewModelScope.launch {
             repository.setFingerprintShield(enabled)
             _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1) }
-            _effects.tryEmit(
-                BrowserEffect.ShowMessage(if (enabled) "Anti-Detection Shield ON" else "Shield OFF")
-            )
         }
     }
 
-    fun toggleAutoRotateOnNext(enabled: Boolean) {
+    fun toggleAutoMac10s(enabled: Boolean) {
         viewModelScope.launch {
-            repository.setAutoRotateOnNext(enabled)
+            repository.setAutoMac10s(enabled)
+        }
+    }
+
+    fun toggleAutoIp10s(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoIp10s(enabled)
         }
     }
 
@@ -549,7 +623,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         proxyValidationError = checkRes.error
                     )
                 }
-                _effects.tryEmit(BrowserEffect.ShowMessage(checkRes.error))
                 return@launch
             }
 
@@ -568,12 +641,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             if (applyRes.success) {
-                _effects.tryEmit(
-                    BrowserEffect.ShowMessage("Proxy ON! IP: ${checkRes.ipAddress} (${checkRes.latencyMs}ms)")
-                )
                 onConnected()
-            } else {
-                _effects.tryEmit(BrowserEffect.ShowMessage(applyRes.message))
             }
         }
     }
@@ -602,7 +670,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     webViewEpoch = it.webViewEpoch + 1
                 )
             }
-            _effects.tryEmit(BrowserEffect.ShowMessage("Proxy OFF — Direct / VPN active"))
         }
     }
 
@@ -621,7 +688,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val activeId = uiState.value.activeProxy?.id ?: merged.firstOrNull()?.id
             repository.saveProxies(merged, activeId, updateActive = true)
             _transient.update { it.copy(proxyValidationError = null) }
-            _effects.tryEmit(BrowserEffect.ShowMessage("Saved ${parsed.size} proxy item(s) — tap to Verify & Start"))
         }
     }
 
@@ -653,11 +719,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     webViewEpoch = it.webViewEpoch + 1
                 )
             }
-            _effects.tryEmit(BrowserEffect.ShowMessage("All proxies cleared"))
         }
     }
 
-    fun checkCurrentExitIp(silent: Boolean = false) {
+    fun checkCurrentExitIp() {
         if (_transient.value.isCheckingIp) return
         viewModelScope.launch {
             _transient.update { it.copy(isCheckingIp = true) }
@@ -670,15 +735,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     lastExitIp = if (res.success) res.ipAddress else it.lastExitIp
                 )
             }
-            if (!silent) {
-                if (res.success) {
-                    val mode = if (proxyToCheck != null) "Proxy IP" else "Direct/VPN IP"
-                    _effects.tryEmit(
-                        BrowserEffect.ShowMessage("$mode: ${res.ipAddress} (${res.latencyMs}ms)")
-                    )
-                } else {
-                    _effects.tryEmit(BrowserEffect.ShowMessage("IP check failed: ${res.error}"))
-                }
+            if (res.success) {
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("IP: ${res.ipAddress}"))
+            } else {
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("IP check failed"))
             }
         }
     }
@@ -686,14 +746,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun switchSessionNumber(sessionNumber: Int) {
         viewModelScope.launch {
             repository.setActiveSessionNumber(sessionNumber)
-            _effects.tryEmit(BrowserEffect.ShowMessage("Session label: S$sessionNumber"))
         }
     }
 
     fun loginWithInstagramCookies(rawCookies: String, onSuccess: () -> Unit) {
         val cookieMap = CookieInputParser.parseToMap(rawCookies)
         if (cookieMap.isEmpty()) {
-            _effects.tryEmit(BrowserEffect.ShowMessage("Invalid cookies! Paste sessionid=... or JSON cookies"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Invalid cookies format"))
             return
         }
         hasRedirectedThisSession = false
@@ -714,67 +773,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         webViewEpoch = it.webViewEpoch + 1
                     )
                 }
-                _effects.tryEmit(
-                    BrowserEffect.ShowMessage("Injected ${cookieMap.size} cookies — logging into Instagram...")
-                )
                 onSuccess()
-            }
-        }
-    }
-
-    fun runNextSessionWorkflow() {
-        val state = uiState.value
-        val wv = webViewRef
-        hasRedirectedThisSession = false
-        WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
-            viewModelScope.launch {
-                val nextSession = (state.sessionNumber % 20) + 1
-                repository.setActiveSessionNumber(nextSession)
-
-                val presets = DeviceProfileCatalog.presets
-                var nextDevice = state.selectedDevice
-                if (state.autoRotateOnNext && presets.size > 1) {
-                    val idx = presets.indexOfFirst { it.id == state.selectedDevice.id }
-                    nextDevice = presets[(idx + 1).coerceAtLeast(0) % presets.size]
-                    repository.setDeviceProfile(nextDevice.id)
-                }
-                val newIdentity = IdentityGenerator.randomVirtualIdentity(nextDevice.id)
-
-                var nextProxy = state.activeProxy
-                var proxyMessage = ""
-                var exitIp = ""
-                if (state.proxies.isNotEmpty() && state.proxyEnabled) {
-                    val curIdx = state.proxies.indexOfFirst { it.id == state.activeProxy?.id }
-                    nextProxy = state.proxies[(curIdx + 1) % state.proxies.size]
-                    val check = ProxyNetworkEngine.checkExitIp(nextProxy)
-                    if (check.success) {
-                        repository.setProxyState(true, nextProxy.id)
-                        ProxyNetworkEngine.applyWebViewProxy(nextProxy, true)
-                        exitIp = check.ipAddress
-                        proxyMessage = " | IP: ${check.ipAddress}"
-                    } else {
-                        proxyMessage = " | Next proxy failed: ${check.error}"
-                    }
-                }
-
-                val target = "https://www.instagram.com/"
-                _transient.update {
-                    it.copy(
-                        virtualIdentity = newIdentity,
-                        activeCookiePreview = null,
-                        pageError = null,
-                        urlInput = target,
-                        currentUrl = target,
-                        lastExitIp = exitIp,
-                        webViewEpoch = it.webViewEpoch + 1
-                    )
-                }
-
-                _effects.tryEmit(
-                    BrowserEffect.ShowMessage(
-                        "Next S$nextSession ready (${nextDevice.name})$proxyMessage"
-                    )
-                )
             }
         }
     }
@@ -784,46 +783,36 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/EasyIncomeJobs"))
             context.startActivity(intent)
         }.onFailure {
-            _effects.tryEmit(BrowserEffect.ShowMessage("Channel: https://t.me/EasyIncomeJobs"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("t.me/EasyIncomeJobs"))
         }
     }
 
     fun extractAndCopyTwoFactorKey() {
-        val wv = webViewRef
-        if (wv == null) {
-            _effects.tryEmit(BrowserEffect.ShowMessage("Open Instagram 2FA setup page first"))
-            return
-        }
-        wv.evaluateJavascript(com.example.engine.TwoFactorKeyExtractor.JS_EXTRACT_2FA_KEY) { rawResult ->
+        val wv = webViewRef ?: return
+        wv.evaluateJavascript(TwoFactorKeyExtractor.JS_EXTRACT_2FA_KEY) { rawResult ->
             val raw = rawResult?.trim()?.removeSurrounding("\"").orEmpty()
-            val cleaned = com.example.engine.TwoFactorKeyExtractor.cleanKeyCandidate(raw)
+            val cleaned = TwoFactorKeyExtractor.cleanKeyCandidate(raw)
             if (cleaned.isNotEmpty()) {
                 copyToClipboard("2FA Secret Key", cleaned)
-                _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: $cleaned"))
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA Copied: $cleaned"))
             } else {
-                _effects.tryEmit(
-                    BrowserEffect.ShowMessage("2FA key (12-32 chars) not visible yet — open Authentication app key step")
-                )
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA key not visible"))
             }
         }
     }
 
     fun copyFromWebBridge(rawText: String) {
-        val cleanKey = com.example.engine.TwoFactorKeyExtractor.cleanKeyCandidate(rawText)
+        val cleanKey = TwoFactorKeyExtractor.cleanKeyCandidate(rawText)
         if (cleanKey.isNotEmpty()) {
             copyToClipboard("2FA Secret Key", cleanKey)
-            _effects.tryEmit(BrowserEffect.ShowMessage("2FA Key copied: $cleanKey"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA Copied: $cleanKey"))
         } else {
             val trimmed = rawText.trim()
             if (trimmed.isNotEmpty()) {
                 copyToClipboard("JZ Tools Pro", trimmed)
-                _effects.tryEmit(BrowserEffect.ShowMessage("Copied: ${trimmed.take(24)}"))
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("Copied: ${trimmed.take(24)}"))
             }
         }
-    }
-
-    fun showMessage(text: String) {
-        _effects.tryEmit(BrowserEffect.ShowMessage(text))
     }
 
     fun copyToClipboard(label: String, text: String) {

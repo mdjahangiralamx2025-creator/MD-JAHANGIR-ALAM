@@ -333,26 +333,30 @@ object WebViewPrivacyController {
                 Object.defineProperty(Screen.prototype, 'pixelDepth', { get: () => 24, configurable: true });
               } catch (e) {}
               try {
-                const seed = $canvasSeed;
-                const shiftR = (seed % 3) - 1;
-                const shiftG = ((seed >> 2) % 3) - 1;
-                const shiftB = ((seed >> 4) % 3) - 1;
-                const origToDataUrl = HTMLCanvasElement.prototype.toDataURL;
-                HTMLCanvasElement.prototype.toDataURL = function() {
-                  try {
-                    if (this.width > 16 && this.height > 16 && this.width <= 512 && this.height <= 512) {
-                      const ctx = this.getContext('2d');
-                      if (ctx) {
-                        const img = ctx.getImageData(0, 0, 2, 2);
-                        img.data[0] = (img.data[0] + shiftR + 256) % 256;
-                        img.data[1] = (img.data[1] + shiftG + 256) % 256;
-                        img.data[2] = (img.data[2] + shiftB + 256) % 256;
-                        ctx.putImageData(img, 0, 0);
+                window.__jzCanvasSeed = $canvasSeed;
+                if (!window.__jzCanvasPatched) {
+                  window.__jzCanvasPatched = true;
+                  const origToDataUrl = HTMLCanvasElement.prototype.toDataURL;
+                  HTMLCanvasElement.prototype.toDataURL = function() {
+                    try {
+                      if (this.width > 16 && this.height > 16 && this.width <= 512 && this.height <= 512) {
+                        const ctx = this.getContext('2d');
+                        if (ctx) {
+                          const s = Number(window.__jzCanvasSeed || 0);
+                          const shiftR = (s % 3) - 1;
+                          const shiftG = ((s >> 2) % 3) - 1;
+                          const shiftB = ((s >> 4) % 3) - 1;
+                          const img = ctx.getImageData(0, 0, 2, 2);
+                          img.data[0] = (img.data[0] + shiftR + 256) % 256;
+                          img.data[1] = (img.data[1] + shiftG + 256) % 256;
+                          img.data[2] = (img.data[2] + shiftB + 256) % 256;
+                          ctx.putImageData(img, 0, 0);
+                        }
                       }
-                    }
-                  } catch (e) {}
-                  return origToDataUrl.apply(this, arguments);
-                };
+                    } catch (e) {}
+                    return origToDataUrl.apply(this, arguments);
+                  };
+                }
               } catch (e) {}
               try {
                 const patchGl = function(proto) {
@@ -370,6 +374,20 @@ object WebViewPrivacyController {
               $desktopTouchMask
               $chromeOrSafariPatch
               $webRtcIceSanitizer
+            })();
+        """.trimIndent()
+    }
+
+    fun buildDynamicIdentityRefreshJs(identity: VirtualIdentity): String {
+        val macJs = JSONObject.quote(identity.virtualMac)
+        val serialJs = JSONObject.quote(identity.deviceSerial)
+        return """
+            (function() {
+              try {
+                window.__jzCanvasSeed = ${identity.canvasNoiseSeed};
+                window.__jzVirtualMac = $macJs;
+                window.__jzDeviceSerial = $serialJs;
+              } catch (e) {}
             })();
         """.trimIndent()
     }
