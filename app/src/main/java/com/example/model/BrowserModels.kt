@@ -8,22 +8,6 @@ enum class ProxyScheme(val prefix: String, val label: String) {
     SOCKS5("socks5", "SOCKS5")
 }
 
-enum class NameRegion(val label: String, val flagCode: String) {
-    ALL("All (BD/PK/UK/DE)", "ALL"),
-    BANGLADESH("Bangladesh", "BD"),
-    PAKISTAN("Pakistan", "PK"),
-    UK("United Kingdom", "UK"),
-    GERMANY("Germany", "DE")
-}
-
-data class RandomDob(
-    val month: Int,
-    val day: Int,
-    val year: Int,
-    val age: Int,
-    val formatted: String
-)
-
 data class ProxyItem(
     val id: String = UUID.randomUUID().toString(),
     val scheme: ProxyScheme = ProxyScheme.HTTP,

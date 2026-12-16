@@ -223,8 +223,8 @@ object LocalProxyRelay {
 
     private fun openUpstreamProxySocket(spec: RelayUpstreamSpec): Socket {
         val raw = Socket()
-        raw.connect(InetSocketAddress(spec.proxy.host, spec.proxy.port), 10_000)
-        raw.soTimeout = 12_000
+        raw.connect(InetSocketAddress(spec.proxy.host, spec.proxy.port), 8_000)
+        raw.soTimeout = 10_000
         raw.tcpNoDelay = true
         return if (spec.proxy.scheme == ProxyScheme.HTTPS && spec.useTlsUpstream) {
             val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
@@ -278,8 +278,8 @@ object LocalProxyRelay {
         targetPort: Int
     ): Socket {
         val sock = Socket()
-        sock.connect(InetSocketAddress(proxy.host, proxy.port), 10_000)
-        sock.soTimeout = 12_000
+        sock.connect(InetSocketAddress(proxy.host, proxy.port), 8_000)
+        sock.soTimeout = 10_000
         sock.tcpNoDelay = true
         try {
             val input = sock.getInputStream()

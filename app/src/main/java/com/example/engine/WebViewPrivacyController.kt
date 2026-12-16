@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -11,8 +12,10 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewDatabase
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.model.DeviceProfile
-import com.example.model.RandomDob
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
 
@@ -27,6 +30,7 @@ object WebViewPrivacyController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Suppress("DEPRECATION", "RequiresFeature")
     fun configureWebViewSettings(
         webView: WebView,
         profile: DeviceProfile,
@@ -39,8 +43,12 @@ object WebViewPrivacyController {
         )
         webView.setBackgroundColor(Color.WHITE)
         webView.overScrollMode = View.OVER_SCROLL_NEVER
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        // LAYER_TYPE_NONE lets Chromium composite directly on GPU without extra offscreen buffer lag
         webView.setLayerType(
-            if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE,
+            if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
             null
         )
 
@@ -55,12 +63,20 @@ object WebViewPrivacyController {
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.setGeolocationEnabled(false)
+        settings.saveFormData = false
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.allowFileAccess = true
         settings.userAgentString = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+
+        // Strip X-Requested-With: <packageName> header so Instagram does not tag requests as an embedded WebView
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            runCatching {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+            }
+        }
 
         if (desktopMode) {
             webView.setInitialScale(0)
@@ -69,6 +85,30 @@ object WebViewPrivacyController {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
+    }
+
+    fun attachDocumentStartShield(
+        webView: WebView,
+        profile: DeviceProfile,
+        identity: VirtualIdentity,
+        desktopMode: Boolean,
+        shieldEnabled: Boolean,
+        blockWebRtc: Boolean
+    ) {
+        if (!shieldEnabled) return
+        val script = buildAntiCorrelationJs(
+            profile = profile,
+            identity = identity,
+            desktopMode = desktopMode,
+            shieldEnabled = true,
+            blockWebRtc = blockWebRtc
+        )
+        if (script.isBlank()) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+            }
+        }
     }
 
     fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
@@ -80,7 +120,11 @@ object WebViewPrivacyController {
                     clearFormData()
                     clearHistory()
                     evaluateJavascript(
-                        "try{localStorage.clear();sessionStorage.clear();}catch(e){}",
+                        """
+                        try{localStorage.clear();sessionStorage.clear();}catch(e){}
+                        try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
+                        try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
+                        """.trimIndent(),
                         null
                     )
                 }
@@ -88,6 +132,8 @@ object WebViewPrivacyController {
             runCatching {
                 WebStorage.getInstance().deleteAllData()
                 WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                @Suppress("DEPRECATION")
+                WebViewDatabase.getInstance(context).clearFormData()
             }
             val cookieManager = CookieManager.getInstance()
             cookieManager.removeSessionCookies(null)
@@ -160,11 +206,59 @@ object WebViewPrivacyController {
         blockWebRtc: Boolean
     ): String {
         if (!shieldEnabled) return ""
-        val platformJs = JSONObject.quote(if (desktopMode) "Win32" else profile.platform)
-        val vendorJs = JSONObject.quote(if (desktopMode) "Google Inc." else profile.vendor)
+        val isIosSafari = !desktopMode && profile.platform.equals("iPhone", ignoreCase = true)
+        val isDesktopMac = desktopMode && profile.desktopUserAgent.contains("Macintosh", ignoreCase = true)
+
+        val effectivePlatform = when {
+            isDesktopMac -> "MacIntel"
+            desktopMode -> "Win32"
+            else -> profile.platform
+        }
+        val effectiveVendor = when {
+            isIosSafari || isDesktopMac -> "Apple Computer, Inc."
+            else -> profile.vendor
+        }
+        val platformJs = JSONObject.quote(effectivePlatform)
+        val vendorJs = JSONObject.quote(effectiveVendor)
         val langJs = JSONObject.quote(identity.locale)
+        val langShortJs = JSONObject.quote(identity.locale.substringBefore("-").ifBlank { "en" })
         val hw = if (desktopMode) 8 else profile.hardwareConcurrency
         val mem = if (desktopMode) 8 else profile.deviceMemoryGb
+        val touchPoints = if (desktopMode) 0 else 5
+
+        val chromeOrSafariPatch = if (isIosSafari || isDesktopMac) {
+            "try { if ('userAgentData' in navigator) Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (e) {}"
+        } else {
+            val chPlatform = JSONObject.quote(if (desktopMode) "Windows" else "Android")
+            val chMobile = if (desktopMode) "false" else "true"
+            val brandName = when {
+                profile.name.contains("Opera", ignoreCase = true) -> "Opera"
+                profile.name.contains("Edge", ignoreCase = true) -> "Microsoft Edge"
+                profile.name.contains("Brave", ignoreCase = true) -> "Brave"
+                profile.name.contains("Samsung", ignoreCase = true) -> "Samsung Internet"
+                else -> "Google Chrome"
+            }
+            val brandJs = JSONObject.quote(brandName)
+            """
+            try {
+              if (!window.chrome) window.chrome = { runtime: {} };
+              if (navigator.userAgentData) {
+                const origUad = navigator.userAgentData;
+                const cleanBrands = [{ brand: 'Chromium', version: '131' }, { brand: $brandJs, version: '131' }, { brand: 'Not_A Brand', version: '24' }];
+                Object.defineProperty(navigator, 'userAgentData', {
+                  get: () => ({
+                    brands: cleanBrands,
+                    mobile: $chMobile,
+                    platform: $chPlatform,
+                    getHighEntropyValues: (hints) => origUad.getHighEntropyValues ? origUad.getHighEntropyValues(hints).then(v => Object.assign({}, v, { brands: cleanBrands, fullVersionList: cleanBrands, platform: $chPlatform, mobile: $chMobile })) : Promise.resolve({ brands: cleanBrands, platform: $chPlatform, mobile: $chMobile }),
+                    toJSON: () => ({ brands: cleanBrands, mobile: $chMobile, platform: $chPlatform })
+                  }),
+                  configurable: true
+                });
+              }
+            } catch (e) {}
+            """.trimIndent()
+        }
 
         val webRtcIceSanitizer = if (blockWebRtc) {
             """
@@ -187,12 +281,15 @@ object WebViewPrivacyController {
             (function() {
               if (window.__jzShieldApplied) return;
               window.__jzShieldApplied = true;
-              try { Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(navigator, 'platform', { get: () => $platformJs, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(navigator, 'vendor', { get: () => $vendorJs, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(navigator, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(navigator, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'platform', { get: () => $platformJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'vendor', { get: () => $vendorJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => $touchPoints, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Navigator.prototype, 'languages', { get: () => [$langJs, $langShortJs], configurable: true }); } catch (e) {}
+              $chromeOrSafariPatch
               $webRtcIceSanitizer
             })();
         """.trimIndent()
@@ -217,94 +314,6 @@ object WebViewPrivacyController {
                   if (document.head) document.head.appendChild(meta);
                 }
               } catch (e) {}
-            })();
-        """.trimIndent()
-    }
-
-    fun buildAutoNameFillJs(fullName: String): String {
-        val quotedValue = JSONObject.quote(fullName)
-        return """
-            (function() {
-              const val = $quotedValue;
-              const selectors = [
-                "input[name='fullName']",
-                "input[name='firstname']",
-                "input[autocomplete='name']",
-                "input[aria-label*='Full Name' i]",
-                "input[placeholder*='Full Name' i]",
-                "input[placeholder*='Name' i]"
-              ];
-              let el = null;
-              for (const sel of selectors) {
-                el = document.querySelector(sel);
-                if (el) break;
-              }
-              if (!el && document.activeElement && document.activeElement.tagName === 'INPUT') {
-                el = document.activeElement;
-              }
-              if (!el) return 'NOT_FOUND';
-              el.focus();
-              const proto = window.HTMLInputElement.prototype;
-              const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-              setter.call(el, val);
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return 'FILLED';
-            })();
-        """.trimIndent()
-    }
-
-    fun buildAutoDobJs(dob: RandomDob, onlyIfUnset: Boolean = false): String {
-        return """
-            (function() {
-              if ($onlyIfUnset && window.__jzDobFilled) return 'ALREADY';
-              const targetMonth = '${dob.month}';
-              const targetDay = '${dob.day}';
-              const targetYear = '${dob.year}';
-              const targetAge = '${dob.age}';
-              const selects = Array.from(document.querySelectorAll('select'));
-              let filledAny = false;
-
-              function setSelectVal(sel, val) {
-                const opts = Array.from(sel.options || []);
-                const found = opts.find(o => o.value === val || o.text.trim() === val);
-                if (!found) return false;
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-                setter.call(sel, found.value);
-                sel.dispatchEvent(new Event('input', { bubbles: true }));
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-                return true;
-              }
-
-              for (const sel of selects) {
-                const title = ((sel.title || '') + ' ' + (sel.getAttribute('aria-label') || '') + ' ' + (sel.name || '')).toLowerCase();
-                const values = Array.from(sel.options || []).map(o => o.value);
-                if (title.includes('month') || (values.includes('1') && values.includes('12') && !values.includes('15'))) {
-                  if (setSelectVal(sel, targetMonth)) filledAny = true;
-                } else if (title.includes('day') || (values.includes('1') && values.includes('28') && !values.includes('1995'))) {
-                  if (setSelectVal(sel, targetDay)) filledAny = true;
-                } else if (title.includes('year') || values.includes('1995') || values.includes('2000')) {
-                  if (setSelectVal(sel, targetYear)) filledAny = true;
-                } else if (title.includes('age')) {
-                  if (setSelectVal(sel, targetAge)) filledAny = true;
-                }
-              }
-
-              // Fallback if age input exists
-              const ageInput = document.querySelector("input[name*='age' i], input[aria-label*='age' i], input[placeholder*='age' i]");
-              if (ageInput) {
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                setter.call(ageInput, targetAge);
-                ageInput.dispatchEvent(new Event('input', { bubbles: true }));
-                ageInput.dispatchEvent(new Event('change', { bubbles: true }));
-                filledAny = true;
-              }
-
-              if (filledAny) {
-                window.__jzDobFilled = true;
-                return 'FILLED';
-              }
-              return 'NOT_FOUND';
             })();
         """.trimIndent()
     }

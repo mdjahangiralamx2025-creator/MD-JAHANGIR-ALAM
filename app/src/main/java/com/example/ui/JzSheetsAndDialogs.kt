@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,9 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
-import com.example.model.NameRegion
 import com.example.model.ProxyItem
 import com.example.model.ProxyScheme
 import com.example.ui.theme.BorderSubtle
@@ -241,14 +239,20 @@ fun ProxyManagerSheet(
                 }
             }
 
-            // Separate Server, Port, Username, Password Boxes
+            // Separate Server, Port, Username, Password Boxes (no distracting placeholder popups on tap)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it; onClearError() },
                     label = { Text("Server / Host") },
-                    placeholder = { Text("niceproxy.io") },
                     singleLine = true,
+                    trailingIcon = if (host.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { host = ""; onClearError() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear host", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     modifier = Modifier
                         .weight(2f)
                         .testTag("proxy_host_input")
@@ -257,9 +261,15 @@ fun ProxyManagerSheet(
                     value = port,
                     onValueChange = { port = it.filter { ch -> ch.isDigit() }; onClearError() },
                     label = { Text("Port") },
-                    placeholder = { Text("17521") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    trailingIcon = if (port.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { port = ""; onClearError() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear port", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("proxy_port_input")
@@ -271,8 +281,14 @@ fun ProxyManagerSheet(
                     value = username,
                     onValueChange = { username = it; onClearError() },
                     label = { Text("Username") },
-                    placeholder = { Text("Optional") },
                     singleLine = true,
+                    trailingIcon = if (username.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { username = ""; onClearError() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear username", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("proxy_user_input")
@@ -281,8 +297,14 @@ fun ProxyManagerSheet(
                     value = password,
                     onValueChange = { password = it; onClearError() },
                     label = { Text("Password") },
-                    placeholder = { Text("Optional") },
                     singleLine = true,
+                    trailingIcon = if (password.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { password = ""; onClearError() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear password", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("proxy_pass_input")
@@ -434,13 +456,12 @@ fun ProxyManagerSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeviceAndIdentitySheet(
     uiState: BrowserUiState,
     onDismiss: () -> Unit,
     onSelectDevice: (String, String?) -> Unit,
-    onSelectRegion: (NameRegion) -> Unit,
     onToggleShield: (Boolean) -> Unit,
     onToggleAutoRotate: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
@@ -467,7 +488,10 @@ fun DeviceAndIdentitySheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Browser Profiles & Identity", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Browser Profiles • v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleLarge
+                    )
                     Text(
                         "Virtual MAC: ${uiState.virtualIdentity.virtualMac} • ${uiState.virtualIdentity.deviceSerial}",
                         style = MaterialTheme.typography.labelSmall,
@@ -476,21 +500,6 @@ fun DeviceAndIdentitySheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close")
-                }
-            }
-
-            // Name Region Selector
-            Text("Auto Name Region (BD / PK / UK / DE)", style = MaterialTheme.typography.titleSmall)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                NameRegion.entries.forEach { reg ->
-                    FilterChip(
-                        selected = uiState.nameRegion == reg,
-                        onClick = { onSelectRegion(reg) },
-                        label = { Text(reg.label) }
-                    )
                 }
             }
 

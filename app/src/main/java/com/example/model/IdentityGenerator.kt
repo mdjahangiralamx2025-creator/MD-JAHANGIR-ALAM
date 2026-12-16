@@ -1,145 +1,48 @@
 package com.example.model
 
 import org.json.JSONArray
-import java.util.Calendar
+import java.util.Locale
 import kotlin.random.Random
 
 object IdentityGenerator {
 
-    private val bdFirst = listOf(
-        "Zara", "Jahangir", "Nadia", "Tariqul", "Farhan", "Sadia", "Mahira", "Rayan",
-        "Nusrat", "Ariful", "Tasnim", "Mehedi", "Samira", "Tanvir", "Sabrina", "Imran",
-        "Fariha", "Rakibul", "Lamia", "Ashraful", "Sumaiya", "Nafisa", "Sabbir", "Tanjila"
-    )
-    private val bdMiddle = listOf(
-        "Alam", "Islam", "Hossain", "Ahmed", "Afrin", "Sultana", "Jahan", "Hasan",
-        "Tasnim", "Tabassum", "Karim", "Rahman", "Akter", "Siddiq"
-    )
-    private val bdLast = listOf(
-        "Chowdhury", "Bhuiyan", "Siddiqui", "Talukder", "Khan", "Rahman", "Haque",
-        "Patwary", "Majumder", "Howlader", "Sarker", "Khandaker", "Jahangir"
+    // Realistic locally-administered MAC prefixes matching real mobile/desktop NIC styles
+    private val ouiPrefixes = listOf(
+        listOf(0x02, 0x1A, 0x11), // Android randomized
+        listOf(0xDA, 0xA1, 0x19), // Pixel / Android LAA
+        listOf(0x12, 0x34, 0x88), // Galaxy LAA
+        listOf(0x9E, 0x20, 0x7B), // iOS Private Wi-Fi Address
+        listOf(0xF2, 0x5C, 0x4A), // OnePlus / Qualcomm LAA
+        listOf(0x4E, 0x7B, 0x91)  // Xiaomi / MediaTek LAA
     )
 
-    private val pkFirst = listOf(
-        "Ayesha", "Hamza", "Zainab", "Bilal", "Hira", "Usman", "Mahnoor", "Saad",
-        "Nimra", "Fahad", "Aliza", "Salman", "Kinza", "Shahzaib", "Anum", "Taimoor",
-        "Iqra", "Daniyal", "Laiba", "Awais", "Sana", "Zohaib"
-    )
-    private val pkMiddle = listOf(
-        "Ali", "Fatima", "Ahmed", "Tariq", "Farooq", "Khalid", "Raza", "Noor",
-        "Hassan", "Batool", "Aslam", "Javed"
-    )
-    private val pkLast = listOf(
-        "Qureshi", "Abbasi", "Bukhari", "Sheikh", "Mahmood", "Malik", "Afridi",
-        "Cheema", "Rajput", "Gilani", "Durrani", "Chaudhry"
-    )
-
-    private val ukFirst = listOf(
-        "Oliver", "Amelia", "Charlotte", "Harry", "Isla", "George", "Freya", "Arthur",
-        "Poppy", "Edward", "Evie", "Henry", "Florence", "Theo", "Sophie", "Sebastian",
-        "Eleanor", "Alfie", "Grace", "William", "Chloe", "Benjamin"
-    )
-    private val ukMiddle = listOf(
-        "James", "Grace", "Rose", "Alexander", "Victoria", "Edward", "Elizabeth", "William",
-        "Louise", "Thomas", "Claire", "Charles"
-    )
-    private val ukLast = listOf(
-        "Whitaker", "Thornton", "Bennett", "Dawson", "Kensington", "Pemberton", "Fletcher",
-        "Montgomery", "Harrison", "Ashworth", "Harrington", "Blackwood"
-    )
-
-    private val deFirst = listOf(
-        "Lukas", "Hannah", "Leon", "Emilia", "Julian", "Mia", "Jonas", "Sophia",
-        "Maximilian", "Lina", "Felix", "Marie", "Niklas", "Clara", "Tobias", "Laura",
-        "Moritz", "Helena", "Fabian", "Johanna", "Paul", "Katharina"
-    )
-    private val deMiddle = listOf(
-        "Maximilian", "Sophie", "Alexander", "Charlotte", "Sebastian", "Katharina",
-        "Frederik", "Magdalena", "Henrik", "Luise", "Valentin", "Theresa"
-    )
-    private val deLast = listOf(
-        "Weber", "Schneider", "Fischer", "Becker", "Hoffmann", "Wagner", "Bauer",
-        "Richter", "Schaefer", "Zimmermann", "Hartmann", "Krueger"
-    )
-
-    private val monthNames = listOf(
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-    )
-
-    private val localesByRegion = mapOf(
-        NameRegion.BANGLADESH to "en-GB",
-        NameRegion.PAKISTAN to "en-GB",
-        NameRegion.UK to "en-GB",
-        NameRegion.GERMANY to "de-DE"
-    )
-
-    private val timezonesByRegion = mapOf(
-        NameRegion.BANGLADESH to "Asia/Dhaka",
-        NameRegion.PAKISTAN to "Asia/Karachi",
-        NameRegion.UK to "Europe/London",
-        NameRegion.GERMANY to "Europe/Berlin"
-    )
-
-    fun randomFullName(region: NameRegion = NameRegion.ALL): String {
-        val picked = if (region == NameRegion.ALL) {
-            listOf(NameRegion.BANGLADESH, NameRegion.PAKISTAN, NameRegion.UK, NameRegion.GERMANY).random()
-        } else region
-
-        val (firstList, midList, lastList) = when (picked) {
-            NameRegion.BANGLADESH -> Triple(bdFirst, bdMiddle, bdLast)
-            NameRegion.PAKISTAN -> Triple(pkFirst, pkMiddle, pkLast)
-            NameRegion.UK -> Triple(ukFirst, ukMiddle, ukLast)
-            NameRegion.GERMANY -> Triple(deFirst, deMiddle, deLast)
-            NameRegion.ALL -> Triple(bdFirst, bdMiddle, bdLast)
+    fun randomVirtualIdentity(deviceId: String = ""): VirtualIdentity {
+        val prefix = when {
+            deviceId.contains("iphone", ignoreCase = true) || deviceId.contains("safari", ignoreCase = true) ->
+                ouiPrefixes[3]
+            deviceId.contains("pixel", ignoreCase = true) ->
+                ouiPrefixes[1]
+            deviceId.contains("s24", ignoreCase = true) || deviceId.contains("samsung", ignoreCase = true) ->
+                ouiPrefixes[2]
+            else -> ouiPrefixes.random()
         }
+        val tail = List(3) { Random.nextInt(0, 256) }
+        val macBytes = prefix + tail
+        val virtualMac = macBytes.joinToString(":") { "%02X".format(Locale.US, it) }
 
-        val first = firstList.random()
-        var middle = midList.random()
-        var last = lastList.random()
-        if (middle.equals(first, ignoreCase = true)) {
-            middle = midList.firstOrNull { !it.equals(first, ignoreCase = true) } ?: middle
-        }
-        if (last.equals(middle, ignoreCase = true) || last.equals(first, ignoreCase = true)) {
-            last = lastList.firstOrNull { !it.equals(first, ignoreCase = true) } ?: last
-        }
-        return "$first $middle $last"
-    }
-
-    fun randomDob(): RandomDob {
-        val year = Random.nextInt(1985, 2006) // inclusive 1985..2005
-        val month = Random.nextInt(1, 13)     // 1..12
-        val day = Random.nextInt(1, 29)       // 1..28 (always valid)
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-        val computedAge = (currentYear - year).coerceIn(18, 55)
-        val monthLabel = monthNames[month - 1]
-        return RandomDob(
-            month = month,
-            day = day,
-            year = year,
-            age = computedAge,
-            formatted = "$day $monthLabel $year (Age $computedAge)"
-        )
-    }
-
-    fun randomVirtualIdentity(region: NameRegion = NameRegion.ALL): VirtualIdentity {
-        val firstByte = (Random.nextInt(0, 64) shl 2) or 0x02
-        val macBytes = listOf(firstByte) + List(5) { Random.nextInt(0, 256) }
-        val virtualMac = macBytes.joinToString(":") { "%02X".format(it) }
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val serial = buildString {
-            append("JZ-")
-            repeat(8) { append(chars[Random.nextInt(chars.length)]) }
+            append("JZ")
+            repeat(10) { append(chars[Random.nextInt(chars.length)]) }
         }
-        val pickedRegion = if (region == NameRegion.ALL) {
-            listOf(NameRegion.BANGLADESH, NameRegion.PAKISTAN, NameRegion.UK, NameRegion.GERMANY).random()
-        } else region
+        val localeTag = Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
+        val tzId = java.util.TimeZone.getDefault().id.ifBlank { "UTC" }
         return VirtualIdentity(
             virtualMac = virtualMac,
             deviceSerial = serial,
-            canvasNoiseSeed = Random.nextInt(1, 999999),
-            locale = localesByRegion[pickedRegion] ?: "en-US",
-            timezone = timezonesByRegion[pickedRegion] ?: "Europe/London"
+            canvasNoiseSeed = Random.nextInt(1, 999_999),
+            locale = localeTag,
+            timezone = tzId
         )
     }
 }

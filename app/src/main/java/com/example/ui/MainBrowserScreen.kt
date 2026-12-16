@@ -60,8 +60,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cookie
@@ -139,13 +137,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.engine.CookieSnapshot
 import com.example.engine.WebViewPrivacyController
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.BtnAutoName
-import com.example.ui.theme.BtnAutoUser
 import com.example.ui.theme.BtnClearView
 import com.example.ui.theme.BtnCopyCookies
 import com.example.ui.theme.BtnCustomDevice
@@ -302,11 +299,11 @@ fun MainBrowserScreen(
                         },
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
-                        onAutoName = { viewModel.generateAndFillName() },
-                        onAutoDob = { viewModel.generateAndFillDob() },
-                        onToggleAutoDob = { viewModel.toggleAutoDob() },
                         onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
-                        onToggleAccountOverview = { viewModel.toggleAutoAccountOverview() },
+                        onOpenUsernameChanger = {
+                            focusManager.clearFocus()
+                            viewModel.openUsernameChanger()
+                        },
                         onToggleProxy = {
                             val toggled = viewModel.toggleProxy()
                             if (!toggled) {
@@ -316,7 +313,7 @@ fun MainBrowserScreen(
                         onClearView = { viewModel.toggleToolsHidden(true) },
                         onOpenCookiesLogin = { showCookiesLoginSheet = true },
                         onNextSession = { viewModel.runNextSessionWorkflow() },
-                        onReload = { viewModel.reloadOrStop() }
+                        onReload = { viewModel.reloadFast() }
                     )
                 }
 
@@ -546,7 +543,7 @@ fun MainBrowserScreen(
                                     ) {
                                         Button(onClick = {
                                             viewModel.clearPageError()
-                                            viewModel.reloadOrStop()
+                                            viewModel.reloadFast()
                                         }) {
                                             Text("Retry", maxLines = 1, softWrap = false)
                                         }
@@ -644,7 +641,6 @@ fun MainBrowserScreen(
             uiState = uiState,
             onDismiss = { showDeviceSheet = false },
             onSelectDevice = viewModel::selectDeviceProfile,
-            onSelectRegion = viewModel::setNameRegion,
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoRotate = viewModel::toggleAutoRotateOnNext,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
@@ -732,11 +728,8 @@ private fun TopBrowserDock(
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
     onToggleDesktop: () -> Unit,
-    onAutoName: () -> Unit,
-    onAutoDob: () -> Unit,
-    onToggleAutoDob: () -> Unit,
     onToggleTwoFactor: () -> Unit,
-    onToggleAccountOverview: () -> Unit,
+    onOpenUsernameChanger: () -> Unit,
     onToggleProxy: () -> Unit,
     onClearView: () -> Unit,
     onOpenCookiesLogin: () -> Unit,
@@ -745,16 +738,20 @@ private fun TopBrowserDock(
 ) {
     var controlsExpanded by remember { mutableStateOf(true) }
 
-    val pulseTransition = rememberInfiniteTransition(label = "proxy_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
+    val pulseAlpha = if (uiState.proxyEnabled) {
+        val pulseTransition = rememberInfiniteTransition(label = "proxy_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse_alpha"
+        ).value
+    } else {
+        1.0f
+    }
 
     Surface(
         color = SurfaceDock,
@@ -804,7 +801,7 @@ private fun TopBrowserDock(
                             .testTag("session_badge")
                     ) {
                         Text(
-                            text = "S${uiState.sessionNumber} • ${uiState.selectedDevice.name.substringBefore("•").trim()}",
+                            text = "v${BuildConfig.VERSION_NAME} • S${uiState.sessionNumber} • ${uiState.selectedDevice.name.substringBefore("•").trim()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = CyanPrimary,
                             maxLines = 1,
@@ -902,21 +899,12 @@ private fun TopBrowserDock(
                 }
             }
 
-            // Quick Top Automation Switches: Auto DOB (1985-2005), 2FA Redirect, User Changer Redirect
+            // Top Quick Actions: 2FA Auto Redirect Toggle + Direct 1-Tap Username Changer
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TopToggleChip(
-                    label = if (uiState.autoDobEnabled) "Auto DOB: ON" else "Auto DOB: OFF",
-                    icon = Icons.Rounded.Cake,
-                    active = uiState.autoDobEnabled,
-                    activeColor = AmberWarn,
-                    tag = "toggle_auto_dob",
-                    onClick = onToggleAutoDob,
-                    modifier = Modifier.weight(1f)
-                )
                 TopToggleChip(
                     label = if (uiState.autoTwoFactorEnabled) "2FA Auto: ON" else "2FA Auto: OFF",
                     icon = Icons.Rounded.VerifiedUser,
@@ -927,12 +915,12 @@ private fun TopBrowserDock(
                     modifier = Modifier.weight(1f)
                 )
                 TopToggleChip(
-                    label = if (uiState.autoAccountOverviewEnabled) "User Changer: ON" else "User Changer",
+                    label = "Username Changer",
                     icon = Icons.Rounded.ManageAccounts,
-                    active = uiState.autoAccountOverviewEnabled,
+                    active = true,
                     activeColor = CyanPrimary,
-                    tag = "toggle_user_changer",
-                    onClick = onToggleAccountOverview,
+                    tag = "btn_user_changer_direct",
+                    onClick = onOpenUsernameChanger,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1056,7 +1044,7 @@ private fun TopBrowserDock(
                 }
             }
 
-            // 3 x 4 Multi-Browser Control Grid (Sheet replaced by Cookies Login)
+            // Fast 10-Button Multi-Browser Control Grid
             AnimatedVisibility(
                 visible = controlsExpanded,
                 enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
@@ -1106,22 +1094,6 @@ private fun TopBrowserDock(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         GridActionPill(
-                            label = stringResource(R.string.action_auto_name),
-                            icon = Icons.Rounded.Badge,
-                            color = BtnAutoName,
-                            tag = "btn_auto_name",
-                            onClick = onAutoName,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GridActionPill(
-                            label = stringResource(R.string.action_auto_dob),
-                            icon = Icons.Rounded.Cake,
-                            color = BtnAutoUser,
-                            tag = "btn_auto_dob",
-                            onClick = onAutoDob,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GridActionPill(
                             label = stringResource(R.string.action_custom_device),
                             icon = Icons.Rounded.Devices,
                             color = BtnCustomDevice,
@@ -1137,12 +1109,6 @@ private fun TopBrowserDock(
                             onClick = onToggleProxy,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
                         GridActionPill(
                             label = stringResource(R.string.action_clear_view),
                             icon = Icons.Rounded.Fullscreen,
@@ -1159,6 +1125,12 @@ private fun TopBrowserDock(
                             onClick = onOpenCookiesLogin,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         GridActionPill(
                             label = stringResource(R.string.action_next),
                             icon = Icons.Rounded.SkipNext,
@@ -1168,8 +1140,8 @@ private fun TopBrowserDock(
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = if (uiState.isLoading) "Stop" else stringResource(R.string.action_reload),
-                            icon = if (uiState.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                            label = stringResource(R.string.action_reload),
+                            icon = Icons.Rounded.Refresh,
                             color = BtnReload,
                             tag = "btn_reload",
                             onClick = onReload,
