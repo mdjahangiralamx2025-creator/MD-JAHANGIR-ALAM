@@ -267,16 +267,24 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         if (isFirstEvent) return
 
         viewModelScope.launch {
-            // Brief settle time for Android VPN/network routing table
-            delay(350L)
+            // Settle time for Android VPN/network routing table and DNS switch
+            delay(500L)
             val state = uiState.value
             if (!state.proxyEnabled) {
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
             }
             val wv = webViewRef
-            wv?.setNetworkAvailable(true)
+            if (wv != null) {
+                // Flush stale pre-VPN socket pools when VPN network state changes
+                wv.setNetworkAvailable(false)
+                wv.setNetworkAvailable(true)
+            }
             refreshExitIpSilently(delayMs = 150L)
-            if (wv != null && (state.pageError != null || state.isLoading || wv.url.isNullOrBlank() || wv.url == "about:blank")) {
+            val curWvUrl = wv?.url
+            val isStuckOnBlank = curWvUrl.isNullOrBlank() ||
+                curWvUrl == "about:blank" ||
+                curWvUrl.startsWith("https://jzpro.local", ignoreCase = true)
+            if (wv != null && (state.pageError != null || state.isLoading || isStuckOnBlank)) {
                 _transient.update {
                     it.copy(
                         pageError = null,
@@ -286,7 +294,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 restartLoadingWatchdog()
-                val target = wv.url?.takeIf { it.startsWith("http") } ?: state.currentUrl
+                val target = curWvUrl?.takeIf {
+                    it.startsWith("http") && !it.startsWith("https://jzpro.local", ignoreCase = true)
+                } ?: state.currentUrl
                 wv.stopLoading()
                 wv.loadUrl(normalizeUrl(target))
             }
@@ -420,7 +430,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = nativeStealthMode,
             proxyEnabled = proxyEnabled
         )
-        val urlToLoad = targetUrl ?: wv.url?.takeIf { it.startsWith("http") } ?: uiState.value.currentUrl
+        val urlToLoad = targetUrl ?: wv.url?.takeIf {
+            it.startsWith("http") && !it.startsWith("https://jzpro.local", ignoreCase = true)
+        } ?: uiState.value.currentUrl
         _transient.update {
             it.copy(
                 currentUrl = urlToLoad,
@@ -433,11 +445,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
         restartLoadingWatchdog()
         wv.stopLoading()
-        if (targetUrl != null) {
-            wv.loadUrl(normalizeUrl(targetUrl))
-        } else {
-            wv.reload()
-        }
+        wv.loadUrl(normalizeUrl(urlToLoad))
     }
 
     fun recoverFromRendererCrash() {
@@ -650,9 +658,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         if (wv != null) {
             wv.setNetworkAvailable(true)
             wv.stopLoading()
-            val target = wv.url?.takeIf { it.startsWith("http") }
+            val target = wv.url?.takeIf {
+                it.startsWith("http") && !it.startsWith("https://jzpro.local", ignoreCase = true)
+            }
             if (target != null) {
-                wv.reload()
+                wv.loadUrl(normalizeUrl(target))
             } else {
                 wv.loadUrl(normalizeUrl(uiState.value.currentUrl))
             }
@@ -817,10 +827,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectBrowser(browserId: String, customUa: String? = null) {
         val state = uiState.value
+        val effectiveCustomUa = customUa?.trim() ?: state.customUserAgent
         val profile = DeviceProfileCatalog.buildProfile(
             browserId = browserId,
             phoneId = state.selectedPhoneId,
-            customUa = customUa ?: state.customUserAgent
+            customUa = effectiveCustomUa
         )
         val rotatedIdentity = IdentityGenerator.randomVirtualIdentity(profile.id)
         _transient.update {
@@ -835,9 +846,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = rotatedIdentity,
             nativeStealthMode = false
         )
+        val statusMsg = if (profile.isCustom) {
+            "Custom User-Agent Applied"
+        } else {
+            "${profile.name} Applied"
+        }
+        _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         viewModelScope.launch {
             repository.setNativeStealthMode(false)
-            repository.setBrowserId(browserId, customUa)
+            repository.setBrowserId(browserId, if (customUa != null) effectiveCustomUa else null)
         }
     }
 

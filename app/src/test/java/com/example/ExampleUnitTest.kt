@@ -26,6 +26,17 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun deviceProfileCatalog_preservesCustomUserAgentOnMobileAndDesktop() {
+    val ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+    val profile = DeviceProfileCatalog.buildProfile("custom", "s24_ultra", ua)
+    assertTrue(profile.isCustom)
+    assertEquals(ua, profile.mobileUserAgent)
+    assertEquals(ua, profile.desktopUserAgent)
+    assertEquals("iPhone", profile.platform)
+    assertEquals("Apple Computer, Inc.", profile.vendor)
+  }
+
+  @Test
   fun sanitizeDefaultUserAgent_removesWebViewMarkers() {
     val raw = "Mozilla/5.0 (Linux; Android 14; SM-S928B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36"
     val clean = DeviceProfileCatalog.sanitizeDefaultUserAgent(raw)

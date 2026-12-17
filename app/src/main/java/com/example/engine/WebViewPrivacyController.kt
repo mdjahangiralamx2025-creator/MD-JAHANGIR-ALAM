@@ -83,14 +83,17 @@ object WebViewPrivacyController {
             webView.setLayerType(targetLayer, null)
         }
 
-        val syncedUa = if (nativeStealthMode && !desktopMode) {
-            DeviceProfileCatalog.sanitizeDefaultUserAgent(
-                WebSettings.getDefaultUserAgent(webView.context)
-            )
-        } else {
-            val (fullVer, majorVer) = resolveChromiumVersions(webView.context)
-            val rawUa = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
-            alignUaWithSystemChromium(rawUa, fullVer, majorVer)
+        val syncedUa = when {
+            profile.isCustom && profile.mobileUserAgent.isNotBlank() -> profile.mobileUserAgent
+            nativeStealthMode && !desktopMode ->
+                DeviceProfileCatalog.sanitizeDefaultUserAgent(
+                    WebSettings.getDefaultUserAgent(webView.context)
+                )
+            else -> {
+                val (fullVer, majorVer) = resolveChromiumVersions(webView.context)
+                val rawUa = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+                alignUaWithSystemChromium(rawUa, fullVer, majorVer)
+            }
         }
 
         val settings = webView.settings
@@ -138,6 +141,29 @@ object WebViewPrivacyController {
         nativeStealthMode: Boolean = true
     ) {
         val shieldScript = when {
+            profile.isCustom -> {
+                if (shieldEnabled) {
+                    val (_, majorVer) = resolveChromiumVersions(webView.context)
+                    val customMajor = Regex("Chrome/(\\d+)")
+                        .find(profile.mobileUserAgent)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?: majorVer
+                    val isDesktopCustom = desktopMode ||
+                        profile.platform == "Win32" ||
+                        profile.platform == "MacIntel"
+                    buildAntiCorrelationJs(
+                        profile = profile,
+                        identity = identity,
+                        desktopMode = isDesktopCustom,
+                        shieldEnabled = true,
+                        blockWebRtc = blockWebRtc,
+                        chromiumMajor = customMajor
+                    )
+                } else {
+                    ""
+                }
+            }
             nativeStealthMode && !desktopMode -> {
                 if (blockWebRtc) buildMinimalWebRtcIceGuardJs() else ""
             }
@@ -298,15 +324,20 @@ object WebViewPrivacyController {
         chromiumMajor: String = "131"
     ): String {
         if (!shieldEnabled) return ""
-        val isIosSafari = !desktopMode && (profile.platform.equals("iPhone", ignoreCase = true) || profile.browserId == "safari")
-        val isDesktopMac = desktopMode && profile.desktopUserAgent.contains("Macintosh", ignoreCase = true)
+        val isIosSafari = !desktopMode && (profile.platform.equals("iPhone", ignoreCase = true) ||
+            profile.platform.equals("iPad", ignoreCase = true) ||
+            profile.browserId == "safari")
+        val isDesktopMac = (desktopMode && profile.desktopUserAgent.contains("Macintosh", ignoreCase = true)) ||
+            profile.platform.equals("MacIntel", ignoreCase = true)
 
         val effectivePlatform = when {
+            profile.isCustom -> profile.platform
             isDesktopMac -> "MacIntel"
             desktopMode -> "Win32"
             else -> profile.platform
         }
         val effectiveVendor = when {
+            profile.isCustom -> profile.vendor
             isIosSafari || isDesktopMac -> "Apple Computer, Inc."
             profile.browserId == "firefox" -> ""
             else -> profile.vendor
@@ -334,7 +365,9 @@ object WebViewPrivacyController {
         val glVendorJs = JSONObject.quote(webglVendor)
         val glRendererJs = JSONObject.quote(webglRenderer)
 
-        val isFirefox = profile.browserId == "firefox"
+        val isFirefox = profile.browserId == "firefox" ||
+            (profile.isCustom && (profile.mobileUserAgent.contains("Firefox/", ignoreCase = true) ||
+                profile.mobileUserAgent.contains("FxiOS/", ignoreCase = true)))
         val chMajorJs = JSONObject.quote(chromiumMajor)
         val chModelJs = JSONObject.quote(profile.osBadge.substringAfter("•").trim())
         val chromeOrSafariPatch = if (isIosSafari || isDesktopMac || isFirefox) {

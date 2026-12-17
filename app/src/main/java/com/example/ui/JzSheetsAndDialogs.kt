@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -68,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -806,6 +808,14 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
+            if (uiState.selectedBrowserId == "custom" && uiState.customUserAgent.isNotBlank()) {
+                Text(
+                    text = "Active: Custom User-Agent (tap any preset above to switch back)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanPrimary
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -815,12 +825,45 @@ fun DeviceAndIdentitySheet(
                     value = customUaText,
                     onValueChange = { customUaText = it },
                     label = { Text("Custom User-Agent (Optional)") },
+                    placeholder = {
+                        Text(
+                            "Paste Mozilla/5.0 ... User-Agent",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    trailingIcon = {
+                        if (customUaText.isNotEmpty()) {
+                            IconButton(onClick = { customUaText = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear User-Agent")
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val cleaned = customUaText.trim()
+                            if (cleaned.isNotEmpty()) {
+                                onSelectBrowser("custom", cleaned)
+                                onDismiss()
+                            }
+                        }
+                    ),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 Button(
-                    onClick = { onSelectBrowser("custom", customUaText.trim()) },
-                    enabled = customUaText.isNotBlank()
+                    onClick = {
+                        val cleaned = customUaText.trim()
+                        if (cleaned.isNotEmpty()) {
+                            onSelectBrowser("custom", cleaned)
+                            onDismiss()
+                        }
+                    },
+                    enabled = customUaText.isNotBlank(),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("apply_custom_ua_btn")
                 ) {
                     Text("Apply")
                 }

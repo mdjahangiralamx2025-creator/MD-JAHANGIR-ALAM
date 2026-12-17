@@ -141,18 +141,37 @@ object DeviceProfileCatalog {
     )
 
     fun buildProfile(browserId: String, phoneId: String, customUa: String = ""): DeviceProfile {
-        if (browserId == "custom" && customUa.isNotBlank()) {
+        val cleanCustomUa = customUa.trim()
+        if (browserId == "custom" && cleanCustomUa.isNotEmpty()) {
+            val isIpad = cleanCustomUa.contains("iPad", ignoreCase = true)
+            val isIphone = !isIpad && cleanCustomUa.contains("iPhone", ignoreCase = true)
+            val isMac = !isIpad && !isIphone && cleanCustomUa.contains("Macintosh", ignoreCase = true)
+            val isWin = cleanCustomUa.contains("Windows", ignoreCase = true)
+            val isFirefox = cleanCustomUa.contains("Firefox/", ignoreCase = true) ||
+                cleanCustomUa.contains("FxiOS/", ignoreCase = true)
+            val detectedPlatform = when {
+                isIpad -> "iPad"
+                isIphone -> "iPhone"
+                isMac -> "MacIntel"
+                isWin -> "Win32"
+                else -> "Linux armv8l"
+            }
+            val detectedVendor = when {
+                isFirefox -> ""
+                isIpad || isIphone || isMac -> "Apple Computer, Inc."
+                else -> "Google Inc."
+            }
             return DeviceProfile(
                 id = "custom",
                 name = "Custom UA",
-                osBadge = "Custom",
-                mobileUserAgent = customUa,
-                desktopUserAgent = OPERA_DESKTOP_WIN,
-                platform = "Linux armv8l",
-                vendor = "Google Inc.",
-                screenWidth = 412,
-                screenHeight = 915,
-                dpr = 3.0f,
+                osBadge = "Custom UA",
+                mobileUserAgent = cleanCustomUa,
+                desktopUserAgent = cleanCustomUa,
+                platform = detectedPlatform,
+                vendor = detectedVendor,
+                screenWidth = if (isWin || isMac) 1920 else 412,
+                screenHeight = if (isWin || isMac) 1080 else 915,
+                dpr = if (isWin || isMac) 1.0f else 3.0f,
                 hardwareConcurrency = 8,
                 deviceMemoryGb = 8,
                 isCustom = true,

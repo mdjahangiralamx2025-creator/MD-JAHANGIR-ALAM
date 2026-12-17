@@ -350,27 +350,40 @@ fun MainBrowserScreen(
                                     webViewInstance = this
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
+                                        private fun isInternalOrBlank(url: String?): Boolean {
+                                            val u = url.orEmpty()
+                                            return u.isBlank() ||
+                                                u == "about:blank" ||
+                                                u.startsWith("data:", ignoreCase = true) ||
+                                                u.startsWith("chromewebdata", ignoreCase = true) ||
+                                                u.startsWith("https://jzpro.local", ignoreCase = true)
+                                        }
+
                                         override fun onPageStarted(
                                             view: WebView,
                                             url: String?,
                                             favicon: Bitmap?
                                         ) {
                                             super.onPageStarted(view, url, favicon)
-                                            val isBlankFallback = url == "about:blank"
+                                            if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
+                                                return
+                                            }
                                             viewModel.updateWebNavigationState(
-                                                url = if (isBlankFallback) null else url,
+                                                url = url,
                                                 title = view.title,
-                                                progress = if (isBlankFallback) 100 else 15,
-                                                isLoading = !isBlankFallback,
+                                                progress = 15,
+                                                isLoading = true,
                                                 canGoBack = view.canGoBack(),
                                                 canGoForward = view.canGoForward(),
-                                                clearError = !isBlankFallback
+                                                clearError = false
                                             )
                                         }
 
                                         override fun onPageCommitVisible(view: WebView, url: String?) {
                                             super.onPageCommitVisible(view, url)
-                                            if (url == "about:blank") return
+                                            if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
+                                                return
+                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -384,7 +397,9 @@ fun MainBrowserScreen(
 
                                         override fun onPageFinished(view: WebView, url: String?) {
                                             super.onPageFinished(view, url)
-                                            if (url == "about:blank") return
+                                            if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
+                                                return
+                                            }
                                             val latest = viewModel.uiState.value
                                             if (latest.desktopMode) {
                                                 view.evaluateJavascript(
@@ -416,7 +431,9 @@ fun MainBrowserScreen(
                                             isReload: Boolean
                                         ) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
-                                            if (url == "about:blank") return
+                                            if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
+                                                return
+                                            }
                                             val lowerUrl = url.orEmpty().lowercase()
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
@@ -442,17 +459,26 @@ fun MainBrowserScreen(
                                         ) {
                                             super.onReceivedError(view, request, error)
                                             if (request.isForMainFrame) {
+                                                val failingUrl = request.url?.toString().orEmpty()
+                                                if (isInternalOrBlank(failingUrl)) return
                                                 val desc = error.description?.toString().orEmpty()
                                                 if (!desc.contains("ERR_ABORTED", ignoreCase = true) &&
                                                     !desc.contains("ERR_CACHE_MISS", ignoreCase = true)
                                                 ) {
                                                     val friendly = if (desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true)) {
-                                                        "Instagram blocked or rate-limited this IP ($desc). Switch VPN location / IP and tap Retry."
+                                                        "Instagram blocked this VPN/Proxy IP ($desc). Switch VPN server/country, then tap Retry or Sign Up."
                                                     } else {
                                                         "$desc (Code ${error.errorCode})"
                                                     }
                                                     viewModel.reportPageError(friendly)
-                                                    view.post { view.loadUrl("about:blank") }
+                                                    view.stopLoading()
+                                                    view.loadDataWithBaseURL(
+                                                        "https://jzpro.local/",
+                                                        "<html><body style=\"margin:0;background:#0B0F17;\"></body></html>",
+                                                        "text/html",
+                                                        "UTF-8",
+                                                        null
+                                                    )
                                                 }
                                             }
                                         }
@@ -510,6 +536,13 @@ fun MainBrowserScreen(
                                     }
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                            val cur = view.url.orEmpty()
+                                            val isInternal = cur.isBlank() ||
+                                                cur == "about:blank" ||
+                                                cur.startsWith("data:", ignoreCase = true) ||
+                                                cur.startsWith("chromewebdata", ignoreCase = true) ||
+                                                cur.startsWith("https://jzpro.local", ignoreCase = true)
+                                            if (isInternal || viewModel.uiState.value.pageError != null) return
                                             viewModel.updateWebNavigationState(
                                                 url = view.url,
                                                 title = view.title,
