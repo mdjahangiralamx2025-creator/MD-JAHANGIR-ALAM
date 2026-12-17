@@ -26,6 +26,16 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun sanitizeDefaultUserAgent_removesWebViewMarkers() {
+    val raw = "Mozilla/5.0 (Linux; Android 14; SM-S928B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36"
+    val clean = DeviceProfileCatalog.sanitizeDefaultUserAgent(raw)
+    assertFalse(clean.contains("; wv"))
+    assertFalse(clean.contains("Version/4.0"))
+    assertTrue(clean.contains("SM-S928B"))
+    assertTrue(clean.contains("Chrome/131.0.6778.135 Mobile Safari/537.36"))
+  }
+
+  @Test
   fun proxyParser_parsesHttpHttpsAndSocks5() {
     val p1 = ProxyParser.parseSingle("192.168.1.10:8080:user1:pass1")
     assertNotNull(p1)

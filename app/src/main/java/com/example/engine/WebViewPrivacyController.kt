@@ -17,6 +17,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.model.DeviceProfile
+import com.example.model.DeviceProfileCatalog
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
 import java.util.WeakHashMap
@@ -60,7 +61,8 @@ object WebViewPrivacyController {
         webView: WebView,
         profile: DeviceProfile,
         desktopMode: Boolean,
-        softwareRenderMode: Boolean
+        softwareRenderMode: Boolean,
+        nativeStealthMode: Boolean = true
     ) {
         if (webView.layoutParams == null) {
             webView.layoutParams = ViewGroup.LayoutParams(
@@ -81,9 +83,15 @@ object WebViewPrivacyController {
             webView.setLayerType(targetLayer, null)
         }
 
-        val (fullVer, majorVer) = resolveChromiumVersions(webView.context)
-        val rawUa = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
-        val syncedUa = alignUaWithSystemChromium(rawUa, fullVer, majorVer)
+        val syncedUa = if (nativeStealthMode && !desktopMode) {
+            DeviceProfileCatalog.sanitizeDefaultUserAgent(
+                WebSettings.getDefaultUserAgent(webView.context)
+            )
+        } else {
+            val (fullVer, majorVer) = resolveChromiumVersions(webView.context)
+            val rawUa = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+            alignUaWithSystemChromium(rawUa, fullVer, majorVer)
+        }
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -101,7 +109,7 @@ object WebViewPrivacyController {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.allowFileAccess = true
+        settings.allowFileAccess = false
         settings.userAgentString = syncedUa
 
         // Strip X-Requested-With header so Meta/Instagram treats traffic as a regular browser
@@ -126,19 +134,26 @@ object WebViewPrivacyController {
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        blockWebRtc: Boolean
+        blockWebRtc: Boolean,
+        nativeStealthMode: Boolean = true
     ) {
-        val (_, majorVer) = resolveChromiumVersions(webView.context)
-        val shieldScript = if (shieldEnabled) {
-            buildAntiCorrelationJs(
-                profile = profile,
-                identity = identity,
-                desktopMode = desktopMode,
-                shieldEnabled = true,
-                blockWebRtc = blockWebRtc,
-                chromiumMajor = majorVer
-            )
-        } else ""
+        val shieldScript = when {
+            nativeStealthMode && !desktopMode -> {
+                if (blockWebRtc) buildMinimalWebRtcIceGuardJs() else ""
+            }
+            shieldEnabled -> {
+                val (_, majorVer) = resolveChromiumVersions(webView.context)
+                buildAntiCorrelationJs(
+                    profile = profile,
+                    identity = identity,
+                    desktopMode = desktopMode,
+                    shieldEnabled = true,
+                    blockWebRtc = blockWebRtc,
+                    chromiumMajor = majorVer
+                )
+            }
+            else -> ""
+        }
 
         val hash = shieldScript.hashCode()
         if (scriptHashes[webView] == hash && scriptHandlers.containsKey(webView)) {
@@ -156,6 +171,25 @@ object WebViewPrivacyController {
                 scriptHashes[webView] = hash
             }
         }
+    }
+
+    private fun buildMinimalWebRtcIceGuardJs(): String {
+        return """
+            (function() {
+              try {
+                const OrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+                if (OrigRTC) {
+                  const SafeRTC = function RTCPeerConnection(config, constraints) {
+                    const cleanConfig = Object.assign({}, config || {}, { iceServers: [] });
+                    return new OrigRTC(cleanConfig, constraints);
+                  };
+                  SafeRTC.prototype = OrigRTC.prototype;
+                  window.RTCPeerConnection = SafeRTC;
+                  if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = SafeRTC;
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
     }
 
     fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {

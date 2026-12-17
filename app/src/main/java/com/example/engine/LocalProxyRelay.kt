@@ -138,8 +138,8 @@ object LocalProxyRelay {
                     }
                 }
 
-                client.soTimeout = 120_000
-                upstream.soTimeout = 120_000
+                client.soTimeout = 45_000
+                upstream.soTimeout = 45_000
                 bridgeSockets(client, upstream)
             } else {
                 val uri = runCatching { URI(target) }.getOrNull()
@@ -208,8 +208,8 @@ object LocalProxyRelay {
                     upOut.flush()
                 }
 
-                client.soTimeout = 120_000
-                upstream.soTimeout = 120_000
+                client.soTimeout = 45_000
+                upstream.soTimeout = 45_000
                 bridgeSockets(client, upstream)
             }
         } catch (e: Exception) {

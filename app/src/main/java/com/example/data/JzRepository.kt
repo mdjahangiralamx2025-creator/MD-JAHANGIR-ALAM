@@ -31,7 +31,8 @@ data class PersistedSettings(
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
-    val autoTwoFactorEnabled: Boolean = false
+    val autoTwoFactorEnabled: Boolean = false,
+    val nativeStealthMode: Boolean = true
 )
 
 class JzRepository(private val context: Context) {
@@ -51,6 +52,7 @@ class JzRepository(private val context: Context) {
         val SESSION_NUMBER = intPreferencesKey("session_number")
         val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
         val AUTO_TWO_FACTOR = booleanPreferencesKey("auto_two_factor")
+        val NATIVE_STEALTH_MODE = booleanPreferencesKey("native_stealth_mode")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -68,7 +70,8 @@ class JzRepository(private val context: Context) {
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
-            autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false
+            autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
+            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: true
         )
     }
 
@@ -129,6 +132,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setAutoTwoFactor(enabled: Boolean) {
         context.jzDataStore.edit { it[Keys.AUTO_TWO_FACTOR] = enabled }
+    }
+
+    suspend fun setNativeStealthMode(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.NATIVE_STEALTH_MODE] = enabled }
     }
 
     private fun encodeProxies(list: List<ProxyItem>): String {

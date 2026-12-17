@@ -1,21 +1,10 @@
 package com.example.engine
 
-import android.webkit.JavascriptInterface
 import java.util.Locale
 
-class JzWebClipboardBridge(
-    private val onCopyRequested: (String) -> Unit
-) {
-    @JavascriptInterface
-    fun copyTwoFactorKey(rawText: String?) {
-        val text = rawText.orEmpty().trim()
-        if (text.isNotEmpty()) {
-            onCopyRequested(text)
-        }
-    }
-}
-
 object TwoFactorKeyExtractor {
+
+    const val PROMPT_COPY_PREFIX: String = "__JZ_2FA__:"
 
     /**
      * Validates a 12-32 character uppercase 2FA setup key while preserving its exact spacing
@@ -89,11 +78,16 @@ object TwoFactorKeyExtractor {
      * Enables:
      * 1) Instagram's own "Copy key" button in Android WebView via navigator.clipboard.writeText bridge
      * 2) Direct 1-tap click-to-copy on any visible 12-32 character 2FA setup key preserving spaces
+     * Uses WebChromeClient.onJsPrompt interception so zero custom properties are exposed on window.
      */
     const val JS_INSTALL_2FA_COPY_BRIDGE: String = """
         (function() {
           try {
-            if (!window.JzClipboardBridge) return;
+            function notifyCopy(txt) {
+              try {
+                if (txt) window.prompt('__JZ_2FA__:' + txt, '');
+              } catch (e) {}
+            }
             function findSpacedEquivalent(rawInput) {
               var clean = String(rawInput || '').trim().replace(/\s+/g, ' ');
               if (!clean || clean.indexOf(' ') >= 0) return clean;
@@ -119,7 +113,7 @@ object TwoFactorKeyExtractor {
                   : null;
                 var safeClip = {
                   writeText: function(txt) {
-                    try { window.JzClipboardBridge.copyTwoFactorKey(findSpacedEquivalent(txt)); } catch (e) {}
+                    notifyCopy(findSpacedEquivalent(txt));
                     if (origWrite) {
                       try { return origWrite(txt).catch(function() { return Promise.resolve(); }); } catch (e) {}
                     }
@@ -144,7 +138,7 @@ object TwoFactorKeyExtractor {
                     if (raw.length >= 12 && raw.length <= 64 && !/[a-z_]/.test(raw)) {
                       var compact = raw.replace(/[\s\-]+/g, '');
                       if (/^[A-Z0-9]{12,32}$/.test(compact)) {
-                        window.JzClipboardBridge.copyTwoFactorKey(findSpacedEquivalent(raw));
+                        notifyCopy(findSpacedEquivalent(raw));
                         break;
                       }
                     }

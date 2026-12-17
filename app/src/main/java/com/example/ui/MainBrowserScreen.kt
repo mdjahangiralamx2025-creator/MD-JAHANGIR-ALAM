@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -84,6 +85,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -340,12 +342,6 @@ fun MainBrowserScreen(
                             factory = { ctx ->
                                 WebView(ctx).apply {
                                     webViewInstance = this
-                                    addJavascriptInterface(
-                                        com.example.engine.JzWebClipboardBridge { copied ->
-                                            viewModel.copyFromWebBridge(copied)
-                                        },
-                                        "JzClipboardBridge"
-                                    )
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageStarted(
@@ -508,6 +504,22 @@ fun MainBrowserScreen(
                                             )
                                         }
 
+                                        override fun onJsPrompt(
+                                            view: WebView?,
+                                            url: String?,
+                                            message: String?,
+                                            defaultValue: String?,
+                                            result: JsPromptResult?
+                                        ): Boolean {
+                                            if (message != null && message.startsWith(TwoFactorKeyExtractor.PROMPT_COPY_PREFIX)) {
+                                                val payload = message.removePrefix(TwoFactorKeyExtractor.PROMPT_COPY_PREFIX)
+                                                viewModel.copyFromWebBridge(payload)
+                                                result?.confirm("")
+                                                return true
+                                            }
+                                            return super.onJsPrompt(view, url, message, defaultValue, result)
+                                        }
+
                                         override fun onShowFileChooser(
                                             webView: WebView?,
                                             callback: ValueCallback<Array<Uri>>?,
@@ -542,6 +554,45 @@ fun MainBrowserScreen(
                             color = CyanPrimary,
                             trackColor = Color.Transparent
                         )
+                    }
+
+                    if (uiState.isLoading && uiState.loadProgress < 35 && uiState.pageError == null && topStatusEvent == null) {
+                        Surface(
+                            color = SurfaceDock.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.isSlowLoading) AmberWarn else CyanPrimary.copy(alpha = 0.65f)
+                            ),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .clickable { viewModel.reloadFast() }
+                                .testTag("connecting_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (uiState.isSlowLoading) AmberWarn else CyanPrimary
+                                )
+                                Text(
+                                    text = if (uiState.isSlowLoading) {
+                                        "Slow VPN/Network • Tap to Retry"
+                                    } else {
+                                        "Connecting... (${uiState.loadProgress}%)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.isSlowLoading) AmberWarn else TextPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
 
                     // Tiny unobtrusive top pill ONLY for explicit copy/check actions (never at bottom!)
@@ -713,6 +764,7 @@ fun MainBrowserScreen(
             onSelectBrowser = viewModel::selectBrowser,
             onSelectPhone = viewModel::selectPhone,
             onSelectRandomPhone = viewModel::selectRandomPhone,
+            onToggleNativeStealth = viewModel::toggleNativeStealthMode,
             onToggleShield = viewModel::toggleFingerprintShield,
             onToggleAutoMacOnDelete = viewModel::toggleAutoMacOnDelete,
             onToggleAutoMac10s = viewModel::toggleAutoMac10s,
@@ -820,8 +872,13 @@ private fun TopBrowserDock(
                             .clickable(onClick = onOpenDeviceSheet)
                             .testTag("session_badge")
                     ) {
+                        val modeLabel = if (uiState.nativeStealthMode && !uiState.desktopMode) {
+                            "Real Stealth"
+                        } else {
+                            uiState.selectedDevice.name
+                        }
                         Text(
-                            text = "${BuildConfig.VERSION_NAME} • ${uiState.selectedDevice.name} • ${uiState.virtualIdentity.virtualMac.takeLast(5)}",
+                            text = "${BuildConfig.VERSION_NAME} • $modeLabel • ${uiState.virtualIdentity.virtualMac.takeLast(5)}",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.5.sp,
                             color = CyanPrimary,

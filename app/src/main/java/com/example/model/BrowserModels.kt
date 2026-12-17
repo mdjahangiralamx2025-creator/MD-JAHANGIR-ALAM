@@ -204,6 +204,15 @@ object DeviceProfileCatalog {
         )
     }
 
+    fun sanitizeDefaultUserAgent(rawDefaultUa: String): String {
+        return rawDefaultUa
+            .replace("; wv)", ")")
+            .replace("; wv;", ";")
+            .replace("Version/4.0 ", "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
     fun findBrowser(id: String): BrowserBrand = browsers.firstOrNull { it.id == id } ?: browsers.first()
     fun findPhone(id: String): PhoneDeviceSpec = phones.firstOrNull { it.id == id } ?: phones.first()
 }

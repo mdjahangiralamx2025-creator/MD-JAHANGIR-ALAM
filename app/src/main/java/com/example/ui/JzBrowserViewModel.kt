@@ -26,6 +26,7 @@ import com.example.model.ProxyItem
 import com.example.model.ProxyParser
 import com.example.model.ProxyScheme
 import com.example.model.VirtualIdentity
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,7 @@ data class BrowserUiState(
     val pageTitle: String = "Instagram",
     val loadProgress: Int = 0,
     val isLoading: Boolean = false,
+    val isSlowLoading: Boolean = false,
     val pageError: String? = null,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
@@ -57,6 +59,7 @@ data class BrowserUiState(
     val isValidatingProxy: Boolean = false,
     val proxyValidationError: String? = null,
     val desktopMode: Boolean = false,
+    val nativeStealthMode: Boolean = true,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
@@ -108,6 +111,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val pageTitle: String = "Instagram",
         val loadProgress: Int = 0,
         val isLoading: Boolean = false,
+        val isSlowLoading: Boolean = false,
         val pageError: String? = null,
         val canGoBack: Boolean = false,
         val canGoForward: Boolean = false,
@@ -139,6 +143,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             pageTitle = t.pageTitle,
             loadProgress = t.loadProgress,
             isLoading = t.isLoading,
+            isSlowLoading = t.isSlowLoading,
             pageError = t.pageError,
             canGoBack = t.canGoBack,
             canGoForward = t.canGoForward,
@@ -150,6 +155,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             isValidatingProxy = t.isValidatingProxy,
             proxyValidationError = t.proxyValidationError,
             desktopMode = persisted.desktopMode,
+            nativeStealthMode = persisted.nativeStealthMode,
             fingerprintShield = persisted.fingerprintShield,
             autoMacOnDeleteEnabled = persisted.autoMacOnDeleteEnabled,
             autoMac10sEnabled = persisted.autoMac10sEnabled,
@@ -176,6 +182,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var hasRedirectedThisSession = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkSignature: String = ""
+    private var loadingWatchdogJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -209,7 +216,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 if (state.autoMac10sEnabled) {
                     val rotated = IdentityGenerator.randomVirtualIdentity(state.selectedDevice.id)
                     _transient.update { it.copy(virtualIdentity = rotated) }
-                    if (state.fingerprintShield) {
+                    if (state.fingerprintShield && (!state.nativeStealthMode || state.desktopMode)) {
                         _effects.tryEmit(
                             BrowserEffect.EvaluateJs(
                                 WebViewPrivacyController.buildDynamicIdentityRefreshJs(rotated)
@@ -260,8 +267,17 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
             }
             val wv = webViewRef
+            wv?.setNetworkAvailable(true)
             if (wv != null && (state.pageError != null || state.isLoading || wv.url.isNullOrBlank() || wv.url == "about:blank")) {
-                _transient.update { it.copy(pageError = null) }
+                _transient.update {
+                    it.copy(
+                        pageError = null,
+                        isSlowLoading = false,
+                        isLoading = true,
+                        loadProgress = 12
+                    )
+                }
+                restartLoadingWatchdog()
                 val target = wv.url?.takeIf { it.startsWith("http") } ?: state.currentUrl
                 wv.stopLoading()
                 wv.loadUrl(normalizeUrl(target))
@@ -271,11 +287,33 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        loadingWatchdogJob?.cancel()
         runCatching {
             val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             networkCallback?.let { cm?.unregisterNetworkCallback(it) }
         }
         networkCallback = null
+    }
+
+    private fun restartLoadingWatchdog() {
+        loadingWatchdogJob?.cancel()
+        loadingWatchdogJob = viewModelScope.launch {
+            delay(4_500L)
+            val mid = uiState.value
+            if (mid.isLoading && mid.loadProgress <= 25 && mid.pageError == null) {
+                webViewRef?.setNetworkAvailable(true)
+            }
+            delay(6_000L)
+            val late = uiState.value
+            if (late.isLoading && late.loadProgress <= 25 && late.pageError == null) {
+                _transient.update { it.copy(isSlowLoading = true) }
+            }
+        }
+    }
+
+    private fun stopLoadingWatchdog() {
+        loadingWatchdogJob?.cancel()
+        loadingWatchdogJob = null
     }
 
     fun dismissStartupTelegramNotice() {
@@ -284,6 +322,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun attachWebView(webView: WebView) {
         webViewRef = webView
+        webView.setNetworkAvailable(true)
         val state = uiState.value
         syncWarmWebViewConfig(
             webView = webView,
@@ -291,7 +330,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = state.virtualIdentity,
             desktopMode = state.desktopMode,
             shieldEnabled = state.fingerprintShield,
-            softwareRenderMode = state.softwareRenderMode
+            softwareRenderMode = state.softwareRenderMode,
+            nativeStealthMode = state.nativeStealthMode,
+            proxyEnabled = state.proxyEnabled
         )
     }
 
@@ -301,13 +342,16 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        softwareRenderMode: Boolean
+        softwareRenderMode: Boolean,
+        nativeStealthMode: Boolean,
+        proxyEnabled: Boolean
     ) {
         WebViewPrivacyController.configureWebViewSettings(
             webView = webView,
             profile = profile,
             desktopMode = desktopMode,
-            softwareRenderMode = softwareRenderMode
+            softwareRenderMode = softwareRenderMode,
+            nativeStealthMode = nativeStealthMode
         )
         WebViewPrivacyController.attachDocumentStartShield(
             webView = webView,
@@ -315,7 +359,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = identity,
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
-            blockWebRtc = shieldEnabled
+            blockWebRtc = shieldEnabled && (proxyEnabled || !nativeStealthMode),
+            nativeStealthMode = nativeStealthMode
         )
     }
 
@@ -325,7 +370,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         identity: VirtualIdentity = uiState.value.virtualIdentity,
         desktopMode: Boolean = uiState.value.desktopMode,
         shieldEnabled: Boolean = uiState.value.fingerprintShield,
-        softwareRenderMode: Boolean = uiState.value.softwareRenderMode
+        softwareRenderMode: Boolean = uiState.value.softwareRenderMode,
+        nativeStealthMode: Boolean = uiState.value.nativeStealthMode,
+        proxyEnabled: Boolean = uiState.value.proxyEnabled
     ) {
         val wv = webViewRef
         if (wv == null) {
@@ -334,18 +381,22 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     currentUrl = targetUrl ?: it.currentUrl,
                     urlInput = targetUrl ?: it.urlInput,
                     pageError = null,
+                    isSlowLoading = false,
                     webViewEpoch = it.webViewEpoch + 1
                 )
             }
             return
         }
+        wv.setNetworkAvailable(true)
         syncWarmWebViewConfig(
             webView = wv,
             profile = profile,
             identity = identity,
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
-            softwareRenderMode = softwareRenderMode
+            softwareRenderMode = softwareRenderMode,
+            nativeStealthMode = nativeStealthMode,
+            proxyEnabled = proxyEnabled
         )
         val urlToLoad = targetUrl ?: wv.url?.takeIf { it.startsWith("http") } ?: uiState.value.currentUrl
         _transient.update {
@@ -353,10 +404,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 currentUrl = urlToLoad,
                 urlInput = urlToLoad,
                 pageError = null,
+                isSlowLoading = false,
                 loadProgress = 12,
                 isLoading = true
             )
         }
+        restartLoadingWatchdog()
         wv.stopLoading()
         if (targetUrl != null) {
             wv.loadUrl(normalizeUrl(targetUrl))
@@ -367,9 +420,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun recoverFromRendererCrash() {
         webViewRef = null
+        stopLoadingWatchdog()
         _transient.update {
             it.copy(
                 pageError = null,
+                isSlowLoading = false,
                 isLoading = true,
                 loadProgress = 12,
                 webViewEpoch = it.webViewEpoch + 1
@@ -382,6 +437,17 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         runCatching {
             wv.onResume()
             wv.resumeTimers()
+            wv.setNetworkAvailable(true)
+        }
+        val state = uiState.value
+        if (state.pageError != null || (state.isLoading && state.loadProgress <= 25)) {
+            viewModelScope.launch {
+                if (!state.proxyEnabled) {
+                    ProxyNetworkEngine.applyWebViewProxy(null, false)
+                }
+                delay(220L)
+                reloadFast()
+            }
         }
     }
 
@@ -396,12 +462,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 urlInput = normalized,
                 currentUrl = normalized,
                 pageError = null,
+                isSlowLoading = false,
                 loadProgress = 12,
                 isLoading = true
             )
         }
+        restartLoadingWatchdog()
         val wv = webViewRef
         if (wv != null) {
+            wv.setNetworkAvailable(true)
             wv.stopLoading()
             wv.loadUrl(normalized)
         } else {
@@ -422,17 +491,24 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         canGoForward: Boolean,
         clearError: Boolean = false
     ) {
+        if (!isLoading || progress >= 35) {
+            stopLoadingWatchdog()
+        } else if (progress <= 25 && loadingWatchdogJob?.isActive != true) {
+            restartLoadingWatchdog()
+        }
         _transient.update { cur ->
             val nextUrl = url ?: cur.currentUrl
             val nextTitle = title?.takeIf { it.isNotBlank() } ?: cur.pageTitle
+            val nextSlow = if (!isLoading || progress >= 35 || clearError) false else cur.isSlowLoading
             val meaningfulChange = clearError ||
+                nextSlow != cur.isSlowLoading ||
                 nextUrl != cur.currentUrl ||
                 isLoading != cur.isLoading ||
                 canGoBack != cur.canGoBack ||
                 canGoForward != cur.canGoForward ||
                 (progress == 100 && cur.loadProgress != 100) ||
                 cur.loadProgress == 0 ||
-                abs(progress - cur.loadProgress) >= 15
+                abs(progress - cur.loadProgress) >= 8
 
             if (!meaningfulChange) return@update cur
 
@@ -442,6 +518,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageTitle = nextTitle,
                 loadProgress = progress,
                 isLoading = isLoading,
+                isSlowLoading = nextSlow,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 pageError = if (clearError) null else cur.pageError
@@ -486,9 +563,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun reportPageError(description: String) {
+        stopLoadingWatchdog()
         _transient.update {
             it.copy(
                 isLoading = false,
+                isSlowLoading = false,
                 pageError = description
             )
         }
@@ -532,8 +611,17 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun reloadFast() {
         val wv = webViewRef
-        _transient.update { it.copy(pageError = null, loadProgress = 12, isLoading = true) }
+        _transient.update {
+            it.copy(
+                pageError = null,
+                isSlowLoading = false,
+                loadProgress = 12,
+                isLoading = true
+            )
+        }
+        restartLoadingWatchdog()
         if (wv != null) {
+            wv.setNetworkAvailable(true)
             wv.stopLoading()
             val target = wv.url?.takeIf { it.startsWith("http") }
             if (target != null) {
@@ -554,6 +642,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val wv = webViewRef
         val state = uiState.value
         hasRedirectedThisSession = false
+        stopLoadingWatchdog()
         val nextIdentity = if (state.autoMacOnDeleteEnabled) {
             IdentityGenerator.randomVirtualIdentity(state.selectedDevice.id)
         } else {
@@ -565,6 +654,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 virtualIdentity = nextIdentity,
                 activeCookiePreview = null,
                 pageError = null,
+                isSlowLoading = false,
                 currentUrl = cleanTarget,
                 urlInput = cleanTarget,
                 loadProgress = if (reloadAfter) 12 else 0,
@@ -580,11 +670,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         currentUrl = cleanTarget,
                         urlInput = cleanTarget,
                         pageError = null,
+                        isSlowLoading = false,
                         loadProgress = 12,
                         isLoading = true,
                         webViewEpoch = it.webViewEpoch + 1
                     )
                 }
+                restartLoadingWatchdog()
             }
         }
     }
@@ -680,9 +772,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         reloadCurrentOrLoad(
             targetUrl = null,
             profile = profile,
-            identity = rotatedIdentity
+            identity = rotatedIdentity,
+            nativeStealthMode = false
         )
         viewModelScope.launch {
+            repository.setNativeStealthMode(false)
             repository.setBrowserId(browserId, customUa)
         }
     }
@@ -705,9 +799,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         reloadCurrentOrLoad(
             targetUrl = null,
             profile = profile,
-            identity = rotatedIdentity
+            identity = rotatedIdentity,
+            nativeStealthMode = false
         )
         viewModelScope.launch {
+            repository.setNativeStealthMode(false)
             repository.setPhoneId(phoneId)
             if (state.selectedBrowserId == "custom") {
                 repository.setBrowserId(browserId)
@@ -719,6 +815,16 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val candidates = DeviceProfileCatalog.phones
         val pool = candidates.filterNot { it.id == uiState.value.selectedPhoneId }.ifEmpty { candidates }
         selectPhone(pool.random().id)
+    }
+
+    fun toggleNativeStealthMode(enabled: Boolean) {
+        reloadCurrentOrLoad(
+            targetUrl = null,
+            nativeStealthMode = enabled
+        )
+        viewModelScope.launch {
+            repository.setNativeStealthMode(enabled)
+        }
     }
 
     fun toggleFingerprintShield(enabled: Boolean) {

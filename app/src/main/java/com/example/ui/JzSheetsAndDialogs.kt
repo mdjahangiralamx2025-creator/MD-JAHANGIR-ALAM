@@ -480,6 +480,7 @@ fun DeviceAndIdentitySheet(
     onSelectBrowser: (String, String?) -> Unit,
     onSelectPhone: (String) -> Unit,
     onSelectRandomPhone: () -> Unit,
+    onToggleNativeStealth: (Boolean) -> Unit,
     onToggleShield: (Boolean) -> Unit,
     onToggleAutoMacOnDelete: (Boolean) -> Unit,
     onToggleAutoMac10s: (Boolean) -> Unit,
@@ -527,6 +528,29 @@ fun DeviceAndIdentitySheet(
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = CyanPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Real Device Stealth (Anti-Ban)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Matches your real phone profile with zero JS hooks (best for Instagram)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.nativeStealthMode,
+                            onCheckedChange = onToggleNativeStealth
+                        )
+                    }
+                    HorizontalDivider(color = BorderSubtle)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
