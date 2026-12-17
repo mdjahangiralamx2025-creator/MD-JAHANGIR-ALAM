@@ -13,6 +13,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -350,6 +351,8 @@ fun MainBrowserScreen(
                                     webViewInstance = this
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
+                                        private var lastMainHttpStatus = 0
+
                                         private fun isInternalOrBlank(url: String?): Boolean {
                                             val u = url.orEmpty()
                                             return u.isBlank() ||
@@ -357,6 +360,19 @@ fun MainBrowserScreen(
                                                 u.startsWith("data:", ignoreCase = true) ||
                                                 u.startsWith("chromewebdata", ignoreCase = true) ||
                                                 u.startsWith("https://jzpro.local", ignoreCase = true)
+                                        }
+
+                                        private fun hideChromiumErrorPage(view: WebView) {
+                                            view.post {
+                                                view.stopLoading()
+                                                view.loadDataWithBaseURL(
+                                                    "https://jzpro.local/",
+                                                    "<html><body style=\"margin:0;background:#0B0F17;\"></body></html>",
+                                                    "text/html",
+                                                    "UTF-8",
+                                                    null
+                                                )
+                                            }
                                         }
 
                                         override fun onPageStarted(
@@ -368,6 +384,7 @@ fun MainBrowserScreen(
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
                                             }
+                                            lastMainHttpStatus = 0
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -400,29 +417,45 @@ fun MainBrowserScreen(
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
                                             }
-                                            val latest = viewModel.uiState.value
-                                            if (latest.desktopMode) {
-                                                view.evaluateJavascript(
-                                                    WebViewPrivacyController.buildViewportZoomJs(true),
-                                                    null
+                                            val httpCode = lastMainHttpStatus
+                                            view.evaluateJavascript(
+                                                "(function(){var t=(document.title||'').toLowerCase();var d=(document.body?document.body.innerText:'');var dl=d.toLowerCase();if(t.indexOf('not available')!==-1||dl.indexOf('err_http_response_code_failure')!==-1||dl.indexOf('webpage not available')!==-1||(d.trim().length===0&&$httpCode>=400)){return 'ERR';}return 'OK';})()"
+                                            ) { rawRes ->
+                                                val tag = rawRes?.trim()?.removeSurrounding("\"")
+                                                if (tag == "ERR") {
+                                                    val activeIp = viewModel.uiState.value.lastExitIp
+                                                    val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
+                                                    val codeHint = if (httpCode >= 400) "HTTP $httpCode • " else ""
+                                                    viewModel.reportPageError(
+                                                        "${codeHint}Instagram blocked this VPN/Proxy IP$ipHint. Change VPN server/country or tap Sign Up / Retry."
+                                                    )
+                                                    hideChromiumErrorPage(view)
+                                                    return@evaluateJavascript
+                                                }
+                                                val latest = viewModel.uiState.value
+                                                if (latest.desktopMode) {
+                                                    view.evaluateJavascript(
+                                                        WebViewPrivacyController.buildViewportZoomJs(true),
+                                                        null
+                                                    )
+                                                }
+                                                val lowerUrl = url.orEmpty().lowercase()
+                                                if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
+                                                    view.evaluateJavascript(
+                                                        TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
+                                                        null
+                                                    )
+                                                }
+                                                viewModel.updateWebNavigationState(
+                                                    url = url,
+                                                    title = view.title,
+                                                    progress = 100,
+                                                    isLoading = false,
+                                                    canGoBack = view.canGoBack(),
+                                                    canGoForward = view.canGoForward()
                                                 )
+                                                viewModel.onPageNavigatedCheck(url)
                                             }
-                                            val lowerUrl = url.orEmpty().lowercase()
-                                            if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
-                                                view.evaluateJavascript(
-                                                    TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
-                                                    null
-                                                )
-                                            }
-                                            viewModel.updateWebNavigationState(
-                                                url = url,
-                                                title = view.title,
-                                                progress = 100,
-                                                isLoading = false,
-                                                canGoBack = view.canGoBack(),
-                                                canGoForward = view.canGoForward()
-                                            )
-                                            viewModel.onPageNavigatedCheck(url)
                                         }
 
                                         override fun doUpdateVisitedHistory(
@@ -452,6 +485,40 @@ fun MainBrowserScreen(
                                             viewModel.onPageNavigatedCheck(url)
                                         }
 
+                                        override fun onReceivedHttpError(
+                                            view: WebView,
+                                            request: WebResourceRequest,
+                                            errorResponse: WebResourceResponse
+                                        ) {
+                                            super.onReceivedHttpError(view, request, errorResponse)
+                                            if (request.isForMainFrame) {
+                                                val failingUrl = request.url?.toString().orEmpty()
+                                                if (!isInternalOrBlank(failingUrl) && errorResponse.statusCode >= 400) {
+                                                    val statusCode = errorResponse.statusCode
+                                                    lastMainHttpStatus = statusCode
+                                                    view.postDelayed({
+                                                        if (viewModel.uiState.value.pageError != null) return@postDelayed
+                                                        val curUrl = view.url.orEmpty()
+                                                        if (curUrl.startsWith("https://jzpro.local", ignoreCase = true)) return@postDelayed
+                                                        view.evaluateJavascript(
+                                                            "(function(){var t=(document.title||'').toLowerCase();var d=(document.body?document.body.innerText:'');var dl=d.toLowerCase();if(t.indexOf('not available')!==-1||dl.indexOf('err_http_response_code_failure')!==-1||dl.indexOf('webpage not available')!==-1||d.trim().length===0){return 'ERR';}return 'OK';})()"
+                                                        ) { rawRes ->
+                                                            if (rawRes?.trim()?.removeSurrounding("\"") == "ERR" &&
+                                                                viewModel.uiState.value.pageError == null
+                                                            ) {
+                                                                val activeIp = viewModel.uiState.value.lastExitIp
+                                                                val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
+                                                                viewModel.reportPageError(
+                                                                    "HTTP $statusCode • Instagram blocked this VPN/Proxy IP$ipHint. Change VPN server/country or tap Sign Up / Retry."
+                                                                )
+                                                                hideChromiumErrorPage(view)
+                                                            }
+                                                        }
+                                                    }, 350L)
+                                                }
+                                            }
+                                        }
+
                                         override fun onReceivedError(
                                             view: WebView,
                                             request: WebResourceRequest,
@@ -465,20 +532,15 @@ fun MainBrowserScreen(
                                                 if (!desc.contains("ERR_ABORTED", ignoreCase = true) &&
                                                     !desc.contains("ERR_CACHE_MISS", ignoreCase = true)
                                                 ) {
+                                                    val activeIp = viewModel.uiState.value.lastExitIp
+                                                    val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
                                                     val friendly = if (desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true)) {
-                                                        "Instagram blocked this VPN/Proxy IP ($desc). Switch VPN server/country, then tap Retry or Sign Up."
+                                                        "Instagram blocked this VPN/Proxy IP$ipHint ($desc). Change VPN server/country or tap Sign Up / Retry."
                                                     } else {
                                                         "$desc (Code ${error.errorCode})"
                                                     }
                                                     viewModel.reportPageError(friendly)
-                                                    view.stopLoading()
-                                                    view.loadDataWithBaseURL(
-                                                        "https://jzpro.local/",
-                                                        "<html><body style=\"margin:0;background:#0B0F17;\"></body></html>",
-                                                        "text/html",
-                                                        "UTF-8",
-                                                        null
-                                                    )
+                                                    hideChromiumErrorPage(view)
                                                 }
                                             }
                                         }
