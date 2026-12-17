@@ -229,8 +229,8 @@ object WebViewPrivacyController {
             val cookieManager = CookieManager.getInstance()
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
-                cookieManager.flush()
                 onDone()
+                Thread { runCatching { cookieManager.flush() } }.start()
             }
         }
     }
@@ -246,8 +246,8 @@ object WebViewPrivacyController {
                     cm.setCookie(domain, "$key=$cleanVal; Domain=.instagram.com; Path=/; Secure")
                 }
             }
-            cm.flush()
             onDone()
+            Thread { runCatching { cm.flush() } }.start()
         }
     }
 

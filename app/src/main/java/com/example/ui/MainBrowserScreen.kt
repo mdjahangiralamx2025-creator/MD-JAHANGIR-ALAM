@@ -56,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -148,6 +149,7 @@ import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
+import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
@@ -312,6 +314,10 @@ fun MainBrowserScreen(
                             focusManager.clearFocus()
                             viewModel.openUsernameChanger()
                         },
+                        onOpenManageAccounts = {
+                            focusManager.clearFocus()
+                            viewModel.openManageAccounts()
+                        },
                         onToggleProxy = {
                             val toggled = viewModel.toggleProxy()
                             if (!toggled) {
@@ -380,10 +386,12 @@ fun MainBrowserScreen(
                                             super.onPageFinished(view, url)
                                             if (url == "about:blank") return
                                             val latest = viewModel.uiState.value
-                                            view.evaluateJavascript(
-                                                WebViewPrivacyController.buildViewportZoomJs(latest.desktopMode),
-                                                null
-                                            )
+                                            if (latest.desktopMode) {
+                                                view.evaluateJavascript(
+                                                    WebViewPrivacyController.buildViewportZoomJs(true),
+                                                    null
+                                                )
+                                            }
                                             val lowerUrl = url.orEmpty().lowercase()
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
@@ -824,6 +832,7 @@ private fun TopBrowserDock(
     onToggleTwoFactor: () -> Unit,
     onCopyTwoFactorKey: () -> Unit,
     onOpenUsernameChanger: () -> Unit,
+    onOpenManageAccounts: () -> Unit,
     onToggleProxy: () -> Unit,
     onFullScreen: () -> Unit,
     onOpenCookiesLogin: () -> Unit,
@@ -1004,10 +1013,10 @@ private fun TopBrowserDock(
                 }
             }
 
-            // Compact Top Strip: Open 2FA | Copy 2FA | UserChanger
+            // Compact Top Strip: Open 2FA | Copy 2FA | UserChanger | Manage
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TopToggleChip(
@@ -1017,7 +1026,7 @@ private fun TopBrowserDock(
                     activeColor = EmeraldLive,
                     tag = "toggle_two_factor",
                     onClick = onToggleTwoFactor,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1.05f)
                 )
                 TopToggleChip(
                     label = "Copy 2FA",
@@ -1026,7 +1035,7 @@ private fun TopBrowserDock(
                     activeColor = AmberWarn,
                     tag = "btn_copy_2fa_key",
                     onClick = onCopyTwoFactorKey,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.95f)
                 )
                 TopToggleChip(
                     label = "UserChanger",
@@ -1035,7 +1044,16 @@ private fun TopBrowserDock(
                     activeColor = CyanPrimary,
                     tag = "btn_user_changer_direct",
                     onClick = onOpenUsernameChanger,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1.15f)
+                )
+                TopToggleChip(
+                    label = "Manage",
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    active = true,
+                    activeColor = CoralAccent,
+                    tag = "btn_manage_accounts",
+                    onClick = onOpenManageAccounts,
+                    modifier = Modifier.weight(0.85f)
                 )
             }
 
@@ -1086,6 +1104,10 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Instagram Sign Up") },
                                     onClick = { onSelectQuickSite("https://www.instagram.com/accounts/emailsignup/") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Manage Accounts (Dark)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_MANAGE_DARK) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Outlook Sign Up (Mail)") },
@@ -1375,7 +1397,7 @@ private fun TopToggleChip(
             .testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1383,17 +1405,18 @@ private fun TopToggleChip(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) activeColor else TextMuted,
-                modifier = Modifier.size(11.dp)
+                modifier = Modifier.size(10.5.dp)
             )
-            Spacer(Modifier.size(3.dp))
+            Spacer(Modifier.size(2.5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.5.sp,
+                fontSize = 9.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 color = if (active) TextPrimary else TextSecondary,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

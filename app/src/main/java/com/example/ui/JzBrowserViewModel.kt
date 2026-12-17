@@ -96,6 +96,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
         const val URL_ACCOUNT_OVERVIEW =
             "https://accountscenter.instagram.com/account_overview/"
+        const val URL_MANAGE_DARK =
+            "https://accountscenter.instagram.com/manage/?theme=dark"
         const val TELEGRAM_URL = "https://t.me/EasyIncomeJobs"
         private const val AUTO_MAC_INTERVAL_MS = 10_000L
     }
@@ -501,6 +503,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openUsernameChanger() {
         navigateToInput(URL_ACCOUNT_OVERVIEW)
+    }
+
+    fun openManageAccounts() {
+        navigateToInput(URL_MANAGE_DARK)
     }
 
     fun updateWebNavigationState(
