@@ -103,6 +103,8 @@ fun ProxyManagerSheet(
     proxyValidationError: String?,
     lastExitIp: String,
     isCheckingIp: Boolean,
+    autoRotateProxyOnDelete: Boolean,
+    onToggleAutoRotateProxy: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onVerifyAndStart: (ProxyScheme, String, String, String, String) -> Unit,
     onImportBulkProxies: (String, Boolean) -> Unit,
@@ -163,42 +165,63 @@ fun ProxyManagerSheet(
                 colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (proxyEnabled) "Verified Proxy IP" else "Current Device / VPN IP",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = if (isCheckingIp) "Checking..." else lastExitIp.ifBlank { "Tap Check IP" },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = CyanPrimary
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (proxyEnabled) {
-                            OutlinedButton(
-                                onClick = onDisableProxy,
-                                modifier = Modifier.testTag("disable_proxy_btn")
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (proxyEnabled) "Verified Proxy IP" else "Current Device / VPN IP",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = if (isCheckingIp) "Checking..." else lastExitIp.ifBlank { "Tap Check IP" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyanPrimary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (proxyEnabled) {
+                                OutlinedButton(
+                                    onClick = onDisableProxy,
+                                    modifier = Modifier.testTag("disable_proxy_btn")
+                                ) {
+                                    Text("Turn OFF")
+                                }
+                            }
+                            Button(
+                                onClick = onCheckCurrentIp,
+                                enabled = !isCheckingIp,
+                                modifier = Modifier.testTag("check_ip_inside_proxy_btn")
                             ) {
-                                Text("Turn OFF")
+                                Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Check IP")
                             }
                         }
-                        Button(
-                            onClick = onCheckCurrentIp,
-                            enabled = !isCheckingIp,
-                            modifier = Modifier.testTag("check_ip_inside_proxy_btn")
+                    }
+                    if (proxies.size >= 2) {
+                        HorizontalDivider(color = BorderSubtle)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Check IP")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-Rotate Proxy on Delete", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "Switches to another saved proxy automatically when you clear data",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = autoRotateProxyOnDelete,
+                                onCheckedChange = onToggleAutoRotateProxy
+                            )
                         }
                     }
                 }

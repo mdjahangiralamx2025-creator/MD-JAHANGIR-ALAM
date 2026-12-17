@@ -156,9 +156,9 @@ object ProxyNetworkEngine {
         return try {
             if (proxySpec == null) {
                 val client = OkHttpClient.Builder()
-                    .connectTimeout(10, TimeUnit.SECONDS)
-                    .readTimeout(10, TimeUnit.SECONDS)
-                    .writeTimeout(10, TimeUnit.SECONDS)
+                    .connectTimeout(6, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .writeTimeout(6, TimeUnit.SECONDS)
                     .build()
                 runMultiEndpointCheck(client, start, fallbackHost = "")
             } else {

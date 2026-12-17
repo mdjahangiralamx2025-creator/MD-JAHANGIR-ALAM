@@ -350,19 +350,21 @@ fun MainBrowserScreen(
                                             favicon: Bitmap?
                                         ) {
                                             super.onPageStarted(view, url, favicon)
+                                            val isBlankFallback = url == "about:blank"
                                             viewModel.updateWebNavigationState(
-                                                url = url,
+                                                url = if (isBlankFallback) null else url,
                                                 title = view.title,
-                                                progress = 15,
-                                                isLoading = true,
+                                                progress = if (isBlankFallback) 100 else 15,
+                                                isLoading = !isBlankFallback,
                                                 canGoBack = view.canGoBack(),
                                                 canGoForward = view.canGoForward(),
-                                                clearError = true
+                                                clearError = !isBlankFallback
                                             )
                                         }
 
                                         override fun onPageCommitVisible(view: WebView, url: String?) {
                                             super.onPageCommitVisible(view, url)
+                                            if (url == "about:blank") return
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -370,12 +372,13 @@ fun MainBrowserScreen(
                                                 isLoading = view.progress < 100,
                                                 canGoBack = view.canGoBack(),
                                                 canGoForward = view.canGoForward(),
-                                                clearError = true
+                                                clearError = false
                                             )
                                         }
 
                                         override fun onPageFinished(view: WebView, url: String?) {
                                             super.onPageFinished(view, url)
+                                            if (url == "about:blank") return
                                             val latest = viewModel.uiState.value
                                             view.evaluateJavascript(
                                                 WebViewPrivacyController.buildViewportZoomJs(latest.desktopMode),
@@ -405,6 +408,7 @@ fun MainBrowserScreen(
                                             isReload: Boolean
                                         ) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
+                                            if (url == "about:blank") return
                                             val lowerUrl = url.orEmpty().lowercase()
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
@@ -434,9 +438,13 @@ fun MainBrowserScreen(
                                                 if (!desc.contains("ERR_ABORTED", ignoreCase = true) &&
                                                     !desc.contains("ERR_CACHE_MISS", ignoreCase = true)
                                                 ) {
-                                                    viewModel.reportPageError(
+                                                    val friendly = if (desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true)) {
+                                                        "Instagram blocked or rate-limited this IP ($desc). Switch VPN location / IP and tap Retry."
+                                                    } else {
                                                         "$desc (Code ${error.errorCode})"
-                                                    )
+                                                    }
+                                                    viewModel.reportPageError(friendly)
+                                                    view.post { view.loadUrl("about:blank") }
                                                 }
                                             }
                                         }
@@ -556,14 +564,11 @@ fun MainBrowserScreen(
                         )
                     }
 
-                    if (uiState.isLoading && uiState.loadProgress < 35 && uiState.pageError == null && topStatusEvent == null) {
+                    if (uiState.isLoading && uiState.isSlowLoading && uiState.pageError == null && topStatusEvent == null) {
                         Surface(
                             color = SurfaceDock.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (uiState.isSlowLoading) AmberWarn else CyanPrimary.copy(alpha = 0.65f)
-                            ),
+                            border = BorderStroke(1.dp, AmberWarn),
                             shadowElevation = 4.dp,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -579,16 +584,12 @@ fun MainBrowserScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
-                                    color = if (uiState.isSlowLoading) AmberWarn else CyanPrimary
+                                    color = AmberWarn
                                 )
                                 Text(
-                                    text = if (uiState.isSlowLoading) {
-                                        "Slow VPN/Network • Tap to Retry"
-                                    } else {
-                                        "Connecting... (${uiState.loadProgress}%)"
-                                    },
+                                    text = "Slow VPN/Network • Tap to Retry",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (uiState.isSlowLoading) AmberWarn else TextPrimary,
+                                    color = AmberWarn,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -628,7 +629,7 @@ fun MainBrowserScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(ObsidianBg.copy(alpha = 0.94f))
+                                .background(ObsidianBg)
                                 .padding(20.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -668,13 +669,20 @@ fun MainBrowserScreen(
                                         }) {
                                             Text("Retry", maxLines = 1, softWrap = false)
                                         }
+                                        OutlinedButton(onClick = {
+                                            viewModel.clearPageError()
+                                            viewModel.navigateToInput("https://www.instagram.com/accounts/emailsignup/")
+                                        }) {
+                                            Text("Sign Up", maxLines = 1, softWrap = false)
+                                        }
                                         if (uiState.proxyEnabled) {
                                             OutlinedButton(onClick = { viewModel.disableProxyNow() }) {
                                                 Text("Proxy OFF", maxLines = 1, softWrap = false)
                                             }
-                                        }
-                                        OutlinedButton(onClick = { viewModel.goHome() }) {
-                                            Text("Home", maxLines = 1, softWrap = false)
+                                        } else {
+                                            OutlinedButton(onClick = { viewModel.checkCurrentExitIp() }) {
+                                                Text("Check IP", maxLines = 1, softWrap = false)
+                                            }
                                         }
                                     }
                                 }
@@ -737,6 +745,8 @@ fun MainBrowserScreen(
             proxyValidationError = uiState.proxyValidationError,
             lastExitIp = uiState.lastExitIp,
             isCheckingIp = uiState.isCheckingIp,
+            autoRotateProxyOnDelete = uiState.autoRotateProxyOnDelete,
+            onToggleAutoRotateProxy = viewModel::toggleAutoRotateProxyOnDelete,
             onDismiss = { showProxySheet = false },
             onVerifyAndStart = { scheme, host, port, user, pass ->
                 viewModel.verifyAndStartProxy(scheme, host, port, user, pass) {
@@ -919,13 +929,18 @@ private fun TopBrowserDock(
                     }
                 }
 
-                // Active Proxy / IP Pill
+                // Active Proxy / Live VPN IP Pill
+                val hasIpOrProxy = uiState.proxyEnabled || uiState.lastExitIp.isNotBlank()
                 Surface(
                     color = if (uiState.proxyEnabled) BtnProxyOn.copy(alpha = 0.22f) else SurfaceCard,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (uiState.proxyEnabled) EmeraldLive else BorderSubtle
+                        when {
+                            uiState.proxyEnabled -> EmeraldLive
+                            uiState.lastExitIp.isNotBlank() -> CyanPrimary.copy(alpha = 0.65f)
+                            else -> BorderSubtle
+                        }
                     ),
                     modifier = Modifier
                         .clickable(onClick = onOpenProxySheet)
@@ -941,25 +956,30 @@ private fun TopBrowserDock(
                                 .size(6.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (uiState.proxyEnabled) EmeraldLive
-                                    else TextMuted
+                                    when {
+                                        uiState.proxyEnabled -> EmeraldLive
+                                        uiState.lastExitIp.isNotBlank() -> CyanPrimary
+                                        else -> TextMuted
+                                    }
                                 )
                         )
                         Icon(
                             Icons.Rounded.VpnKey,
                             contentDescription = "Proxy settings",
-                            tint = if (uiState.proxyEnabled) CyanPrimary else TextSecondary,
+                            tint = if (hasIpOrProxy) CyanPrimary else TextSecondary,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = when {
+                                uiState.isCheckingIp -> "IP..."
                                 uiState.proxyEnabled && uiState.lastExitIp.isNotBlank() -> uiState.lastExitIp
                                 uiState.proxyEnabled && uiState.activeProxy != null -> uiState.activeProxy.host
+                                uiState.lastExitIp.isNotBlank() -> uiState.lastExitIp
                                 else -> "Proxy"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            color = if (uiState.proxyEnabled) CyanPrimary else TextSecondary,
+                            color = if (hasIpOrProxy) CyanPrimary else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

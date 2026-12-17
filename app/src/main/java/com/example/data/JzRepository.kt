@@ -32,7 +32,8 @@ data class PersistedSettings(
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val nativeStealthMode: Boolean = true
+    val nativeStealthMode: Boolean = true,
+    val autoRotateProxyOnDelete: Boolean = false
 )
 
 class JzRepository(private val context: Context) {
@@ -53,6 +54,7 @@ class JzRepository(private val context: Context) {
         val SOFTWARE_RENDER = booleanPreferencesKey("software_render")
         val AUTO_TWO_FACTOR = booleanPreferencesKey("auto_two_factor")
         val NATIVE_STEALTH_MODE = booleanPreferencesKey("native_stealth_mode")
+        val AUTO_ROTATE_PROXY_ON_DELETE = booleanPreferencesKey("auto_rotate_proxy_on_delete")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -71,7 +73,8 @@ class JzRepository(private val context: Context) {
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
-            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: true
+            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: true,
+            autoRotateProxyOnDelete = prefs[Keys.AUTO_ROTATE_PROXY_ON_DELETE] ?: false
         )
     }
 
@@ -136,6 +139,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setNativeStealthMode(enabled: Boolean) {
         context.jzDataStore.edit { it[Keys.NATIVE_STEALTH_MODE] = enabled }
+    }
+
+    suspend fun setAutoRotateProxyOnDelete(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.AUTO_ROTATE_PROXY_ON_DELETE] = enabled }
     }
 
     private fun encodeProxies(list: List<ProxyItem>): String {

@@ -230,7 +230,7 @@ object WebViewPrivacyController {
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
                 cookieManager.flush()
-                mainHandler.postDelayed({ onDone() }, 20L)
+                onDone()
             }
         }
     }

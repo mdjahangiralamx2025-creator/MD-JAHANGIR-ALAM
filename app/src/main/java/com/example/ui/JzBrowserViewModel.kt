@@ -63,6 +63,7 @@ data class BrowserUiState(
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
+    val autoRotateProxyOnDelete: Boolean = false,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
     val selectedBrowserId: String = "chrome",
@@ -159,6 +160,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             fingerprintShield = persisted.fingerprintShield,
             autoMacOnDeleteEnabled = persisted.autoMacOnDeleteEnabled,
             autoMac10sEnabled = persisted.autoMac10sEnabled,
+            autoRotateProxyOnDelete = persisted.autoRotateProxyOnDelete,
             softwareRenderMode = persisted.softwareRenderMode,
             autoTwoFactorEnabled = persisted.autoTwoFactorEnabled,
             selectedBrowserId = persisted.selectedBrowserId,
@@ -183,6 +185,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkSignature: String = ""
     private var loadingWatchdogJob: Job? = null
+    private var silentIpJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -190,8 +193,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val savedProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
                 ?: persisted.proxies.firstOrNull()
             if (persisted.proxyEnabled && savedProxy != null) {
-                if (savedProxy.scheme == ProxyScheme.HTTPS || savedProxy.scheme == ProxyScheme.HTTP) {
-                    ProxyNetworkEngine.checkExitIp(savedProxy)
+                val ipCheck = ProxyNetworkEngine.checkExitIp(savedProxy)
+                if (ipCheck.success) {
+                    _transient.update { it.copy(lastExitIp = ipCheck.ipAddress) }
                 }
                 val res = ProxyNetworkEngine.applyWebViewProxy(savedProxy, true)
                 if (res.success) {
@@ -203,6 +207,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 // Ensure no stale WebView proxy override lingers so VPN / direct traffic works cleanly
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
+                refreshExitIpSilently(delayMs = 400L)
             }
         }
 
@@ -268,6 +273,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val wv = webViewRef
             wv?.setNetworkAvailable(true)
+            refreshExitIpSilently(delayMs = 150L)
             if (wv != null && (state.pageError != null || state.isLoading || wv.url.isNullOrBlank() || wv.url == "about:blank")) {
                 _transient.update {
                     it.copy(
@@ -285,9 +291,23 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun refreshExitIpSilently(delayMs: Long = 0L) {
+        silentIpJob?.cancel()
+        silentIpJob = viewModelScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            val state = uiState.value
+            val proxyToCheck = if (state.proxyEnabled) state.activeProxy else null
+            val res = ProxyNetworkEngine.checkExitIp(proxyToCheck)
+            if (res.success && res.ipAddress.isNotBlank()) {
+                _transient.update { it.copy(lastExitIp = res.ipAddress) }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         loadingWatchdogJob?.cancel()
+        silentIpJob?.cancel()
         runCatching {
             val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             networkCallback?.let { cm?.unregisterNetworkCallback(it) }
@@ -298,12 +318,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private fun restartLoadingWatchdog() {
         loadingWatchdogJob?.cancel()
         loadingWatchdogJob = viewModelScope.launch {
-            delay(4_500L)
+            delay(5_000L)
             val mid = uiState.value
             if (mid.isLoading && mid.loadProgress <= 25 && mid.pageError == null) {
                 webViewRef?.setNetworkAvailable(true)
             }
-            delay(6_000L)
+            delay(7_000L)
             val late = uiState.value
             if (late.isLoading && late.loadProgress <= 25 && late.pageError == null) {
                 _transient.update { it.copy(isSlowLoading = true) }
@@ -359,7 +379,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = identity,
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
-            blockWebRtc = shieldEnabled && (proxyEnabled || !nativeStealthMode),
+            blockWebRtc = shieldEnabled,
             nativeStealthMode = nativeStealthMode
         )
     }
@@ -440,12 +460,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             wv.setNetworkAvailable(true)
         }
         val state = uiState.value
-        if (state.pageError != null || (state.isLoading && state.loadProgress <= 25)) {
+        refreshExitIpSilently(delayMs = 250L)
+        if (state.pageError != null || state.isSlowLoading) {
             viewModelScope.launch {
                 if (!state.proxyEnabled) {
                     ProxyNetworkEngine.applyWebViewProxy(null, false)
                 }
-                delay(220L)
+                delay(180L)
                 reloadFast()
             }
         }
@@ -663,20 +684,53 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             if (reloadAfter) {
-                // Spawn a completely fresh WebView instance so TLS session tickets, history.length, and JS state reset cleanly
-                webViewRef = null
-                _transient.update {
-                    it.copy(
-                        currentUrl = cleanTarget,
-                        urlInput = cleanTarget,
-                        pageError = null,
-                        isSlowLoading = false,
-                        loadProgress = 12,
-                        isLoading = true,
-                        webViewEpoch = it.webViewEpoch + 1
-                    )
+                val shouldRotateProxy = state.autoRotateProxyOnDelete &&
+                    state.proxyEnabled &&
+                    state.proxies.size >= 2
+                if (shouldRotateProxy) {
+                    val pool = state.proxies.filterNot { it.id == state.activeProxy?.id }.ifEmpty { state.proxies }
+                    val nextProxy = pool.random()
+                    verifyAndActivateProxyItem(nextProxy, addToSaved = false) {
+                        val activeWv = webViewRef
+                        if (activeWv != null) {
+                            activeWv.stopLoading()
+                            activeWv.loadUrl(cleanTarget)
+                        }
+                    }
+                    return@clearAllSessionData
                 }
-                restartLoadingWatchdog()
+
+                val activeWv = webViewRef
+                if (activeWv != null) {
+                    activeWv.setNetworkAvailable(true)
+                    syncWarmWebViewConfig(
+                        webView = activeWv,
+                        profile = state.selectedDevice,
+                        identity = nextIdentity,
+                        desktopMode = state.desktopMode,
+                        shieldEnabled = state.fingerprintShield,
+                        softwareRenderMode = state.softwareRenderMode,
+                        nativeStealthMode = state.nativeStealthMode,
+                        proxyEnabled = state.proxyEnabled
+                    )
+                    activeWv.stopLoading()
+                    activeWv.loadUrl(cleanTarget)
+                    restartLoadingWatchdog()
+                } else {
+                    _transient.update {
+                        it.copy(
+                            currentUrl = cleanTarget,
+                            urlInput = cleanTarget,
+                            pageError = null,
+                            isSlowLoading = false,
+                            loadProgress = 12,
+                            isLoading = true,
+                            webViewEpoch = it.webViewEpoch + 1
+                        )
+                    }
+                    restartLoadingWatchdog()
+                }
+                refreshExitIpSilently(delayMs = 500L)
             }
         }
     }
@@ -846,6 +900,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleAutoMac10s(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAutoMac10s(enabled)
+        }
+    }
+
+    fun toggleAutoRotateProxyOnDelete(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoRotateProxyOnDelete(enabled)
         }
     }
 
@@ -1062,17 +1122,24 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     "https://www.instagram.com/"
                 }
-                webViewRef = null
+                val activeWv = webViewRef
                 _transient.update {
                     it.copy(
                         currentUrl = target,
                         urlInput = target,
                         pageError = null,
+                        isSlowLoading = false,
                         loadProgress = 12,
                         isLoading = true,
-                        webViewEpoch = it.webViewEpoch + 1
+                        webViewEpoch = if (activeWv == null) it.webViewEpoch + 1 else it.webViewEpoch
                     )
                 }
+                if (activeWv != null) {
+                    activeWv.setNetworkAvailable(true)
+                    activeWv.stopLoading()
+                    activeWv.loadUrl(target)
+                }
+                restartLoadingWatchdog()
                 onSuccess()
             }
         }
