@@ -33,6 +33,27 @@ object WebViewPrivacyController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scriptHandlers = WeakHashMap<WebView, ScriptHandler>()
 
+    fun resolveChromiumVersions(context: Context): Pair<String, String> {
+        val raw = runCatching {
+            WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+        }.getOrNull().orEmpty()
+        val match = Regex("^(\\d+)\\.\\d+\\.\\d+\\.\\d+").find(raw)
+        return if (match != null) {
+            val full = match.value
+            val major = match.groupValues[1]
+            full to major
+        } else {
+            "131.0.6778.135" to "131"
+        }
+    }
+
+    private fun alignUaWithSystemChromium(ua: String, fullVer: String, majorVer: String): String {
+        return ua
+            .replace(Regex("Chrome/\\d+\\.\\d+\\.\\d+\\.\\d+"), "Chrome/$fullVer")
+            .replace(Regex("Edg/\\d+\\.\\d+\\.\\d+\\.\\d+"), "Edg/$majorVer.0.0.0")
+            .replace(Regex("EdgA/\\d+\\.\\d+\\.\\d+\\.\\d+"), "EdgA/$majorVer.0.0.0")
+    }
+
     @Suppress("DEPRECATION", "RequiresFeature")
     fun configureWebViewSettings(
         webView: WebView,
@@ -51,11 +72,14 @@ object WebViewPrivacyController {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
-        // LAYER_TYPE_NONE lets Chromium composite directly on GPU without extra offscreen buffer lag
         val targetLayer = if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
         if (webView.layerType != targetLayer) {
             webView.setLayerType(targetLayer, null)
         }
+
+        val (fullVer, majorVer) = resolveChromiumVersions(webView.context)
+        val rawUa = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+        val syncedUa = alignUaWithSystemChromium(rawUa, fullVer, majorVer)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -74,9 +98,9 @@ object WebViewPrivacyController {
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.allowFileAccess = true
-        settings.userAgentString = if (desktopMode) profile.desktopUserAgent else profile.mobileUserAgent
+        settings.userAgentString = syncedUa
 
-        // Strip X-Requested-With: <packageName> header so Instagram does not tag requests as an embedded WebView
+        // Strip X-Requested-With: <packageName> header so Meta/Instagram does not see an embedded Android app package
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             runCatching {
                 WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
@@ -98,22 +122,30 @@ object WebViewPrivacyController {
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        blockWebRtc: Boolean
+        blockWebRtc: Boolean,
+        extraDocumentStartJs: String = ""
     ) {
         runCatching { scriptHandlers.remove(webView)?.remove() }
-        if (!shieldEnabled) return
-        val script = buildAntiCorrelationJs(
-            profile = profile,
-            identity = identity,
-            desktopMode = desktopMode,
-            shieldEnabled = true,
-            blockWebRtc = blockWebRtc
-        )
-        if (script.isBlank()) return
+        val (_, majorVer) = resolveChromiumVersions(webView.context)
+        val shieldScript = if (shieldEnabled) {
+            buildAntiCorrelationJs(
+                profile = profile,
+                identity = identity,
+                desktopMode = desktopMode,
+                shieldEnabled = true,
+                blockWebRtc = blockWebRtc,
+                chromiumMajor = majorVer
+            )
+        } else ""
+        val combined = buildString {
+            if (shieldScript.isNotBlank()) append(shieldScript).append('\n')
+            if (extraDocumentStartJs.isNotBlank()) append(extraDocumentStartJs)
+        }
+        if (combined.isBlank()) return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
                 scriptHandlers[webView] =
-                    WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+                    WebViewCompat.addDocumentStartJavaScript(webView, combined, setOf("*"))
             }
         }
     }
@@ -149,7 +181,7 @@ object WebViewPrivacyController {
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
                 cookieManager.flush()
-                mainHandler.post { onDone() }
+                mainHandler.postDelayed({ onDone() }, 25L)
             }
         }
     }
@@ -213,7 +245,8 @@ object WebViewPrivacyController {
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        blockWebRtc: Boolean
+        blockWebRtc: Boolean,
+        chromiumMajor: String = "131"
     ): String {
         if (!shieldEnabled) return ""
         val isIosSafari = !desktopMode && profile.platform.equals("iPhone", ignoreCase = true)
@@ -238,7 +271,6 @@ object WebViewPrivacyController {
 
         val scrW = if (desktopMode) 1920 else profile.screenWidth
         val scrH = if (desktopMode) 1080 else profile.screenHeight
-        val dpr = if (desktopMode) 1.0f else profile.dpr
         val canvasSeed = identity.canvasNoiseSeed
 
         val (webglVendor, webglRenderer) = when {
@@ -253,6 +285,8 @@ object WebViewPrivacyController {
         val glRendererJs = JSONObject.quote(webglRenderer)
 
         val isFirefox = profile.name.contains("Firefox", ignoreCase = true)
+        val chMajorJs = JSONObject.quote(chromiumMajor)
+        val chModelJs = JSONObject.quote(profile.osBadge.substringAfter("•").trim())
         val chromeOrSafariPatch = if (isIosSafari || isDesktopMac || isFirefox) {
             "try { if ('userAgentData' in navigator) Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (e) {}"
         } else {
@@ -269,16 +303,16 @@ object WebViewPrivacyController {
             val brandJs = JSONObject.quote(brandName)
             """
             try {
-              if (!window.chrome) window.chrome = { runtime: {} };
+              if (!window.chrome) window.chrome = { app: { isInstalled: false }, runtime: {} };
               if (navigator.userAgentData) {
                 const origUad = navigator.userAgentData;
-                const cleanBrands = [{ brand: 'Chromium', version: '131' }, { brand: $brandJs, version: '131' }, { brand: 'Not_A Brand', version: '24' }];
+                const cleanBrands = [{ brand: 'Chromium', version: $chMajorJs }, { brand: $brandJs, version: $chMajorJs }, { brand: 'Not_A Brand', version: '24' }];
                 Object.defineProperty(navigator, 'userAgentData', {
                   get: () => ({
                     brands: cleanBrands,
                     mobile: $chMobile,
                     platform: $chPlatform,
-                    getHighEntropyValues: (hints) => origUad.getHighEntropyValues ? origUad.getHighEntropyValues(hints).then(v => Object.assign({}, v, { brands: cleanBrands, fullVersionList: cleanBrands, platform: $chPlatform, mobile: $chMobile })) : Promise.resolve({ brands: cleanBrands, platform: $chPlatform, mobile: $chMobile }),
+                    getHighEntropyValues: (hints) => origUad.getHighEntropyValues ? origUad.getHighEntropyValues(hints).then(v => Object.assign({}, v, { brands: cleanBrands, fullVersionList: cleanBrands, platform: $chPlatform, mobile: $chMobile, model: $chModelJs })) : Promise.resolve({ brands: cleanBrands, platform: $chPlatform, mobile: $chMobile, model: $chModelJs }),
                     toJSON: () => ({ brands: cleanBrands, mobile: $chMobile, platform: $chPlatform })
                   }),
                   configurable: true
@@ -327,13 +361,20 @@ object WebViewPrivacyController {
               try { Object.defineProperty(Navigator.prototype, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
               try { Object.defineProperty(Navigator.prototype, 'languages', { get: () => [$langJs, $langShortJs], configurable: true }); } catch (e) {}
               try {
-                Object.defineProperty(window, 'devicePixelRatio', { get: () => $dpr, configurable: true });
-                Object.defineProperty(Screen.prototype, 'width', { get: () => $scrW, configurable: true });
-                Object.defineProperty(Screen.prototype, 'height', { get: () => $scrH, configurable: true });
-                Object.defineProperty(Screen.prototype, 'availWidth', { get: () => $scrW, configurable: true });
-                Object.defineProperty(Screen.prototype, 'availHeight', { get: () => ${scrH - 40}, configurable: true });
+                const isDesk = ${if (desktopMode) "true" else "false"};
+                const realW = (window.innerWidth && window.innerWidth > 200) ? Math.round(window.innerWidth) : $scrW;
+                const targetW = isDesk ? $scrW : realW;
+                const targetH = isDesk ? $scrH : Math.max($scrH, window.innerHeight || $scrH);
+                Object.defineProperty(Screen.prototype, 'width', { get: () => targetW, configurable: true });
+                Object.defineProperty(Screen.prototype, 'height', { get: () => targetH, configurable: true });
+                Object.defineProperty(Screen.prototype, 'availWidth', { get: () => targetW, configurable: true });
+                Object.defineProperty(Screen.prototype, 'availHeight', { get: () => targetH, configurable: true });
                 Object.defineProperty(Screen.prototype, 'colorDepth', { get: () => 24, configurable: true });
                 Object.defineProperty(Screen.prototype, 'pixelDepth', { get: () => 24, configurable: true });
+                if (!isDesk) {
+                  Object.defineProperty(window, 'outerWidth', { get: () => targetW, configurable: true });
+                  Object.defineProperty(window, 'outerHeight', { get: () => targetH, configurable: true });
+                }
               } catch (e) {}
               try {
                 window.__jzCanvasSeed = $canvasSeed;

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
@@ -130,9 +131,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.engine.ExtensionManager
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
 import com.example.model.DeviceProfileCatalog
+import com.example.model.InstalledExtension
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.BtnClearView
@@ -141,6 +144,7 @@ import com.example.ui.theme.BtnCustomDevice
 import com.example.ui.theme.BtnDeleteData
 import com.example.ui.theme.BtnDesktopActive
 import com.example.ui.theme.BtnDesktopOff
+import com.example.ui.theme.BtnExtension
 import com.example.ui.theme.BtnMacChanger
 import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
@@ -167,10 +171,12 @@ fun MainBrowserScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
-    var topStatusText by remember { mutableStateOf<String?>(null) }
+    var topStatusEvent by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCookiesLoginSheet by remember { mutableStateOf(false) }
+    var showExtensionsSheet by remember { mutableStateOf(false) }
+    var activePopupExtension by remember { mutableStateOf<InstalledExtension?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -183,10 +189,18 @@ fun MainBrowserScreen(
         filePathCallback = null
     }
 
-    LaunchedEffect(topStatusText) {
-        if (topStatusText != null) {
+    val zipExtensionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importExtensionZip(uri)
+        }
+    }
+
+    LaunchedEffect(topStatusEvent?.first) {
+        if (topStatusEvent != null) {
             delay(1_400L)
-            topStatusText = null
+            topStatusEvent = null
         }
     }
 
@@ -194,7 +208,7 @@ fun MainBrowserScreen(
         viewModel.effects.collect { effect ->
             when (effect) {
                 is BrowserEffect.ShowTopStatus -> {
-                    topStatusText = effect.text
+                    topStatusEvent = System.nanoTime() to effect.text
                 }
                 is BrowserEffect.LoadUrl -> {
                     webViewInstance?.loadUrl(effect.url)
@@ -222,9 +236,11 @@ fun MainBrowserScreen(
     }
 
     BackHandler(
-        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet
+        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet || showExtensionsSheet || activePopupExtension != null
     ) {
         when {
+            activePopupExtension != null -> activePopupExtension = null
+            showExtensionsSheet -> showExtensionsSheet = false
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
             showCookiesLoginSheet -> showCookiesLoginSheet = false
@@ -304,6 +320,7 @@ fun MainBrowserScreen(
                         },
                         onFullScreen = { viewModel.toggleToolsHidden(true) },
                         onOpenCookiesLogin = { showCookiesLoginSheet = true },
+                        onOpenExtensions = { showExtensionsSheet = true },
                         onReload = { viewModel.reloadFast() }
                     )
                 }
@@ -343,6 +360,10 @@ fun MainBrowserScreen(
                                         },
                                         "JzClipboardBridge"
                                     )
+                                    addJavascriptInterface(
+                                        viewModel.createExtensionBridge(),
+                                        "JzExtBridge"
+                                    )
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageStarted(
@@ -361,12 +382,14 @@ fun MainBrowserScreen(
                                                 clearError = true
                                             )
                                             val latest = viewModel.uiState.value
+                                            val (_, majorVer) = WebViewPrivacyController.resolveChromiumVersions(view.context)
                                             val shieldJs = WebViewPrivacyController.buildAntiCorrelationJs(
                                                 profile = latest.selectedDevice,
                                                 identity = latest.virtualIdentity,
                                                 desktopMode = latest.desktopMode,
                                                 shieldEnabled = latest.fingerprintShield,
-                                                blockWebRtc = latest.fingerprintShield && latest.proxyEnabled
+                                                blockWebRtc = latest.fingerprintShield && latest.proxyEnabled,
+                                                chromiumMajor = majorVer
                                             )
                                             if (shieldJs.isNotEmpty()) {
                                                 view.evaluateJavascript(shieldJs, null)
@@ -385,6 +408,10 @@ fun MainBrowserScreen(
                                                     TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
                                                     null
                                                 )
+                                            }
+                                            val extJs = ExtensionManager.buildPageFinishedExtensionsJs(view.context, url)
+                                            if (extJs.isNotEmpty()) {
+                                                view.evaluateJavascript(extJs, null)
                                             }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
@@ -408,6 +435,10 @@ fun MainBrowserScreen(
                                                     TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
                                                     null
                                                 )
+                                            }
+                                            val extJs = ExtensionManager.buildPageFinishedExtensionsJs(view.context, url)
+                                            if (extJs.isNotEmpty()) {
+                                                view.evaluateJavascript(extJs, null)
                                             }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
@@ -514,14 +545,14 @@ fun MainBrowserScreen(
 
                     // Tiny unobtrusive top pill ONLY for explicit copy/check actions (never at bottom!)
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = topStatusText != null,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically(),
+                        visible = topStatusEvent != null,
+                        enter = fadeIn(tween(120)) + expandVertically(),
+                        exit = fadeOut(tween(120)) + shrinkVertically(),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 6.dp)
                     ) {
-                        topStatusText?.let { msg ->
+                        topStatusEvent?.second?.let { msg ->
                             Surface(
                                 color = SurfaceDock.copy(alpha = 0.94f),
                                 shape = RoundedCornerShape(16.dp),
@@ -622,14 +653,14 @@ fun MainBrowserScreen(
                     ) {
                         Image(
                             painter = painterResource(R.drawable.jz_pro_logo),
-                            contentDescription = "JZ Pro Tools Logo",
+                            contentDescription = "JZ PRO Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
                         )
                         Text(
-                            text = "JZ Tools • S${uiState.sessionNumber}",
+                            text = "JZ PRO • S${uiState.sessionNumber}",
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary
                         )
@@ -700,6 +731,40 @@ fun MainBrowserScreen(
             }
         )
     }
+
+    if (showExtensionsSheet) {
+        ExtensionsManagerSheet(
+            extensions = uiState.extensions,
+            isImporting = uiState.isImportingExtension,
+            extensionError = uiState.extensionError,
+            onDismiss = { showExtensionsSheet = false },
+            onAddExtensionZip = {
+                zipExtensionLauncher.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
+            },
+            onToggleExtension = viewModel::toggleExtensionEnabled,
+            onOpenPopup = { ext ->
+                showExtensionsSheet = false
+                activePopupExtension = ext
+            },
+            onDeleteExtension = viewModel::deleteExtension,
+            onClearError = viewModel::clearExtensionError
+        )
+    }
+
+    activePopupExtension?.let { ext ->
+        ExtensionPopupDialog(
+            extension = ext,
+            createBridge = viewModel::createExtensionBridge,
+            onDismiss = { activePopupExtension = null }
+        )
+    }
 }
 
 @Composable
@@ -723,6 +788,7 @@ private fun TopBrowserDock(
     onToggleProxy: () -> Unit,
     onFullScreen: () -> Unit,
     onOpenCookiesLogin: () -> Unit,
+    onOpenExtensions: () -> Unit,
     onReload: () -> Unit
 ) {
     var controlsExpanded by remember { mutableStateOf(true) }
@@ -770,7 +836,7 @@ private fun TopBrowserDock(
                 ) {
                     Image(
                         painter = painterResource(R.drawable.jz_pro_logo),
-                        contentDescription = "JZ Tools Pro Logo",
+                        contentDescription = "JZ PRO Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1067,11 +1133,14 @@ private fun TopBrowserDock(
                 }
             }
 
-            // Compact 9-Button Control Grid (5 on Row 1 + 4 wider on Row 2, full labels visible)
+            // Compact 10-Button Control Grid (5 on Row 1 + 5 on Row 2 with Extension option)
+            val activeExtensionsCount = remember(uiState.extensions) {
+                uiState.extensions.count { it.enabled }
+            }
             AnimatedVisibility(
                 visible = controlsExpanded,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -1131,7 +1200,7 @@ private fun TopBrowserDock(
                             color = BtnCopyCookies,
                             tag = "btn_copy_cookies",
                             onClick = onCopyCookies,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1.12f)
                         )
                         GridActionPill(
                             label = "Cookies Login",
@@ -1139,7 +1208,7 @@ private fun TopBrowserDock(
                             color = BtnSheet,
                             tag = "btn_cookies_login",
                             onClick = onOpenCookiesLogin,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1.16f)
                         )
                         GridActionPill(
                             label = "Full Screen",
@@ -1147,7 +1216,15 @@ private fun TopBrowserDock(
                             color = BtnClearView,
                             tag = "btn_clear_view",
                             onClick = onFullScreen,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1.02f)
+                        )
+                        GridActionPill(
+                            label = if (activeExtensionsCount > 0) "Ext ($activeExtensionsCount)" else "Extension",
+                            icon = Icons.Rounded.Extension,
+                            color = if (activeExtensionsCount > 0) EmeraldLive else BtnExtension,
+                            tag = "btn_extensions",
+                            onClick = onOpenExtensions,
+                            modifier = Modifier.weight(0.95f)
                         )
                         GridActionPill(
                             label = if (uiState.proxyEnabled) "Proxy ON" else "Proxy",
@@ -1155,7 +1232,7 @@ private fun TopBrowserDock(
                             color = if (uiState.proxyEnabled) EmeraldLive else BtnProxyOff,
                             tag = "btn_proxy_toggle",
                             onClick = onToggleProxy,
-                            modifier = Modifier.weight(0.82f)
+                            modifier = Modifier.weight(0.85f)
                         )
                     }
                 }
@@ -1177,16 +1254,16 @@ private fun GridActionPill(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.94f else 1f,
+        targetValue = if (isPressed) 0.95f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
         ),
         label = "pill_scale"
     )
     val animatedColor by animateColorAsState(
         targetValue = color,
-        animationSpec = tween(180),
+        animationSpec = tween(110),
         label = "pill_color"
     )
 
@@ -1236,11 +1313,12 @@ private fun GridActionPill(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
+                fontSize = 8.5.sp,
+                lineHeight = 9.5.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

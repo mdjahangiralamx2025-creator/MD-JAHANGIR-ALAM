@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.engine.ExtensionManager
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.model.DeviceProfileCatalog
+import com.example.model.ExtensionContentRule
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,5 +21,20 @@ class ExampleUnitTest {
     val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13_pro")
     assertEquals("Firefox • Redmi Note 13 Pro", profile.name)
     assertTrue(profile.mobileUserAgent.contains("Firefox/"))
+  }
+
+  @Test
+  fun extensionPatternMatcher_matchesInstagramAndAllUrls() {
+    assertTrue(ExtensionManager.patternMatchesUrl("<all_urls>", "https://www.instagram.com/"))
+    assertTrue(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://www.instagram.com/accounts/emailsignup/"))
+    assertTrue(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://accountscenter.instagram.com/"))
+    assertFalse(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://google.com/"))
+
+    val rule = ExtensionContentRule(
+      matches = listOf("*://*.instagram.com/*"),
+      excludeMatches = listOf("*://www.instagram.com/accounts/login/*")
+    )
+    assertTrue(ExtensionManager.ruleMatchesUrl(rule, "https://www.instagram.com/accounts/emailsignup/"))
+    assertFalse(ExtensionManager.ruleMatchesUrl(rule, "https://www.instagram.com/accounts/login/"))
   }
 }

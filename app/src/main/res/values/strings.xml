@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">JZ Tools Pro</string>
+    <string name="app_name">JZ PRO</string>
     <string name="subtitle_multi_browser">MULTI-SESSION BROWSER</string>
     <string name="url_hint">Search or enter URL (instagram.com)</string>
     <string name="action_go">Search or Go</string>
@@ -13,6 +13,7 @@
     <string name="action_proxy_off">Proxy: OFF</string>
     <string name="action_clear_view">Clear View</string>
     <string name="action_cookies_login">Cookies Login</string>
+    <string name="action_extension">Extension</string>
     <string name="action_next">Next</string>
     <string name="action_reload">Reload</string>
     <string name="action_telegram">Telegram</string>

@@ -1,6 +1,6 @@
 {
-  "name": "JZ Tools Pro",
-  "description": "Multi-session isolated browser with Opera, Brave, Chrome, Safari profiles, proxy verification, auto DOB, cookie login, and 2FA/Overview shortcuts.",
+  "name": "JZ PRO",
+  "description": "Multi-session isolated browser with Chrome, Opera, Brave, Safari profiles, ZIP extension support, proxy verification, cookie login, and 2FA shortcuts.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,13 +1,22 @@
 package com.example.ui
 
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,13 +31,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
@@ -60,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,11 +81,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.webkit.WebViewAssetLoader
 import com.example.BuildConfig
+import com.example.engine.ExtensionManager
+import com.example.engine.JzWebExtensionBridge
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
+import com.example.model.InstalledExtension
 import com.example.model.ProxyItem
 import com.example.model.ProxyScheme
+import com.example.ui.theme.BtnExtension
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnSheet
@@ -891,3 +915,382 @@ fun CookiesLoginModal(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExtensionsManagerSheet(
+    extensions: List<InstalledExtension>,
+    isImporting: Boolean,
+    extensionError: String?,
+    onDismiss: () -> Unit,
+    onAddExtensionZip: () -> Unit,
+    onToggleExtension: (String, Boolean) -> Unit,
+    onOpenPopup: (InstalledExtension) -> Unit,
+    onDeleteExtension: (String) -> Unit,
+    onClearError: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val enabledCount = extensions.count { it.enabled }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SurfaceDock
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Extension, contentDescription = null, tint = CyanPrimary)
+                    Column {
+                        Text("Browser Extensions", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = if (extensions.isEmpty()) {
+                                "Import Chrome / ZIP extensions"
+                            } else {
+                                "$enabledCount active of ${extensions.size} installed"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (enabledCount > 0) EmeraldLive else TextSecondary
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.testTag("close_extensions_sheet")) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+
+            Button(
+                onClick = onAddExtensionZip,
+                enabled = !isImporting,
+                colors = ButtonDefaults.buttonColors(containerColor = BtnExtension),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("add_extension_zip_btn")
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Installing Extension...", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Extension (.zip)", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!extensionError.isNullOrBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CrimsonDanger.copy(alpha = 0.16f)),
+                    border = BorderStroke(1.dp, CrimsonDanger)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CrimsonDanger)
+                        Text(
+                            text = extensionError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onClearError) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            if (extensions.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.FolderZip,
+                            contentDescription = null,
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            "No Extensions Installed",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "Tap Add Extension (.zip) to select any Chrome/WebExtension ZIP package (Manifest V2/V3 content scripts, popup & storage) or script ZIP.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(extensions, key = { it.id }) { ext ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (ext.enabled) SurfaceElevated else SurfaceCard
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (ext.enabled) CyanPrimary.copy(alpha = 0.7f) else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("extension_card_${ext.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Extension,
+                                        contentDescription = null,
+                                        tint = if (ext.enabled) EmeraldLive else TextMuted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ext.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = buildString {
+                                            append("v${ext.version} • MV${ext.manifestVersion}")
+                                            if (ext.contentScriptsCount > 0) append(" • ${ext.contentScriptsCount} scripts")
+                                        }
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyanPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Switch(
+                                        checked = ext.enabled,
+                                        onCheckedChange = { onToggleExtension(ext.id, it) },
+                                        modifier = Modifier.testTag("toggle_ext_${ext.id}")
+                                    )
+                                }
+
+                                if (ext.description.isNotBlank()) {
+                                    Text(
+                                        text = ext.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (ext.matchesSummary.isNotEmpty()) {
+                                            ext.matchesSummary.joinToString(", ")
+                                        } else if (!ext.popupPath.isNullOrBlank()) {
+                                            "Popup extension"
+                                        } else {
+                                            "Installed"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (!ext.popupPath.isNullOrBlank() && ext.enabled) {
+                                            OutlinedButton(
+                                                onClick = { onOpenPopup(ext) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 36.dp)
+                                                    .testTag("open_ext_popup_${ext.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Open", fontSize = 12.sp)
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteExtension(ext.id) },
+                                            modifier = Modifier.testTag("delete_ext_${ext.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Delete,
+                                                contentDescription = "Remove extension",
+                                                tint = CrimsonDanger
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ExtensionPopupDialog(
+    extension: InstalledExtension,
+    createBridge: () -> JzWebExtensionBridge,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val extDir = remember(extension.folderName) {
+        ExtensionManager.getExtensionDirectory(context, extension.folderName)
+    }
+    val assetLoader = remember(extDir) {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/ext/", WebViewAssetLoader.InternalStoragePathHandler(context, extDir))
+            .build()
+    }
+    val polyfillJs = remember(extension.id) {
+        ExtensionManager.buildPopupPolyfillJs(context, extension)
+    }
+    val popupUrl = remember(extension.popupPath) {
+        "https://appassets.androidplatform.net/ext/${extension.popupPath.orEmpty().trimStart('/')}"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = SurfaceDock,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(min = 320.dp, max = 560.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceCard)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Extension, contentDescription = null, tint = CyanPrimary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = extension.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close popup", tint = TextPrimary)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(ObsidianBg)
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.allowFileAccess = true
+                                addJavascriptInterface(createBridge(), "JzExtBridge")
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView,
+                                        request: WebResourceRequest
+                                    ): WebResourceResponse? {
+                                        return assetLoader.shouldInterceptRequest(request.url)
+                                    }
+
+                                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        view.evaluateJavascript(polyfillJs, null)
+                                    }
+
+                                    override fun onPageFinished(view: WebView, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        view.evaluateJavascript(polyfillJs, null)
+                                    }
+                                }
+                                loadUrl(popupUrl)
+                            }
+                        },
+                        onRelease = { view ->
+                            view.stopLoading()
+                            view.destroy()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
