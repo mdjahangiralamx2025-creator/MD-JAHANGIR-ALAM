@@ -6,12 +6,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -62,7 +62,6 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Home
@@ -97,6 +96,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -124,14 +124,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
-import com.example.engine.ExtensionManager
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
 import com.example.model.DeviceProfileCatalog
-import com.example.model.InstalledExtension
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.BtnClearView
@@ -140,7 +141,6 @@ import com.example.ui.theme.BtnCustomDevice
 import com.example.ui.theme.BtnDeleteData
 import com.example.ui.theme.BtnDesktopActive
 import com.example.ui.theme.BtnDesktopOff
-import com.example.ui.theme.BtnExtension
 import com.example.ui.theme.BtnMacChanger
 import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
@@ -166,13 +166,12 @@ fun MainBrowserScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var topStatusEvent by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var showProxySheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showCookiesLoginSheet by remember { mutableStateOf(false) }
-    var showExtensionsSheet by remember { mutableStateOf(false) }
-    var activePopupExtension by remember { mutableStateOf<InstalledExtension?>(null) }
     var showQuickSitesMenu by remember { mutableStateOf(false) }
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -185,11 +184,15 @@ fun MainBrowserScreen(
         filePathCallback = null
     }
 
-    val zipExtensionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importExtensionZip(uri)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onWebViewResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -232,11 +235,10 @@ fun MainBrowserScreen(
     }
 
     BackHandler(
-        enabled = uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet || showExtensionsSheet || activePopupExtension != null
+        enabled = uiState.showStartupTelegramNotice || uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showCookiesLoginSheet
     ) {
         when {
-            activePopupExtension != null -> activePopupExtension = null
-            showExtensionsSheet -> showExtensionsSheet = false
+            uiState.showStartupTelegramNotice -> viewModel.dismissStartupTelegramNotice()
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
             showCookiesLoginSheet -> showCookiesLoginSheet = false
@@ -316,7 +318,6 @@ fun MainBrowserScreen(
                         },
                         onFullScreen = { viewModel.toggleToolsHidden(true) },
                         onOpenCookiesLogin = { showCookiesLoginSheet = true },
-                        onOpenExtensions = { showExtensionsSheet = true },
                         onReload = { viewModel.reloadFast() }
                     )
                 }
@@ -345,19 +346,8 @@ fun MainBrowserScreen(
                                         },
                                         "JzClipboardBridge"
                                     )
-                                    addJavascriptInterface(
-                                        viewModel.createExtensionBridge("main"),
-                                        "JzExtBridge"
-                                    )
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
-                                        override fun shouldInterceptRequest(
-                                            view: WebView,
-                                            request: WebResourceRequest
-                                        ): WebResourceResponse? {
-                                            return ExtensionManager.interceptExtensionAsset(ctx, request.url)
-                                        }
-
                                         override fun onPageStarted(
                                             view: WebView,
                                             url: String?,
@@ -373,19 +363,19 @@ fun MainBrowserScreen(
                                                 canGoForward = view.canGoForward(),
                                                 clearError = true
                                             )
-                                            val latest = viewModel.uiState.value
-                                            val (_, majorVer) = WebViewPrivacyController.resolveChromiumVersions(view.context)
-                                            val shieldJs = WebViewPrivacyController.buildAntiCorrelationJs(
-                                                profile = latest.selectedDevice,
-                                                identity = latest.virtualIdentity,
-                                                desktopMode = latest.desktopMode,
-                                                shieldEnabled = latest.fingerprintShield,
-                                                blockWebRtc = latest.fingerprintShield && latest.proxyEnabled,
-                                                chromiumMajor = majorVer
+                                        }
+
+                                        override fun onPageCommitVisible(view: WebView, url: String?) {
+                                            super.onPageCommitVisible(view, url)
+                                            viewModel.updateWebNavigationState(
+                                                url = url,
+                                                title = view.title,
+                                                progress = view.progress.coerceAtLeast(60),
+                                                isLoading = view.progress < 100,
+                                                canGoBack = view.canGoBack(),
+                                                canGoForward = view.canGoForward(),
+                                                clearError = true
                                             )
-                                            if (shieldJs.isNotEmpty()) {
-                                                view.evaluateJavascript(shieldJs, null)
-                                            }
                                         }
 
                                         override fun onPageFinished(view: WebView, url: String?) {
@@ -395,15 +385,12 @@ fun MainBrowserScreen(
                                                 WebViewPrivacyController.buildViewportZoomJs(latest.desktopMode),
                                                 null
                                             )
-                                            if (url?.contains("instagram.com", ignoreCase = true) == true) {
+                                            val lowerUrl = url.orEmpty().lowercase()
+                                            if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
                                                     TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
                                                     null
                                                 )
-                                            }
-                                            val extJs = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
-                                            if (extJs.isNotEmpty()) {
-                                                view.evaluateJavascript(extJs, null)
                                             }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
@@ -429,10 +416,6 @@ fun MainBrowserScreen(
                                                     null
                                                 )
                                             }
-                                            val extJs = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
-                                            if (extJs.isNotEmpty()) {
-                                                view.evaluateJavascript(extJs, null)
-                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -451,10 +434,23 @@ fun MainBrowserScreen(
                                         ) {
                                             super.onReceivedError(view, request, error)
                                             if (request.isForMainFrame) {
-                                                viewModel.reportPageError(
-                                                    "${error.description} (Code ${error.errorCode})"
-                                                )
+                                                val desc = error.description?.toString().orEmpty()
+                                                if (!desc.contains("ERR_ABORTED", ignoreCase = true) &&
+                                                    !desc.contains("ERR_CACHE_MISS", ignoreCase = true)
+                                                ) {
+                                                    viewModel.reportPageError(
+                                                        "$desc (Code ${error.errorCode})"
+                                                    )
+                                                }
                                             }
+                                        }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            viewModel.recoverFromRendererCrash()
+                                            return true
                                         }
 
                                         override fun onReceivedSslError(
@@ -737,41 +733,13 @@ fun MainBrowserScreen(
         )
     }
 
-    if (showExtensionsSheet) {
-        ExtensionsManagerSheet(
-            extensions = uiState.extensions,
-            isImporting = uiState.isImportingExtension,
-            extensionError = uiState.extensionError,
-            onDismiss = { showExtensionsSheet = false },
-            onAddExtensionZip = {
-                zipExtensionLauncher.launch(
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/octet-stream",
-                        "*/*"
-                    )
-                )
+    if (uiState.showStartupTelegramNotice) {
+        JoinTelegramNoticeDialog(
+            onJoinTelegram = {
+                viewModel.openTelegramChannel(context)
+                viewModel.dismissStartupTelegramNotice()
             },
-            onToggleExtension = viewModel::toggleExtensionEnabled,
-            onOpenPopup = { ext ->
-                showExtensionsSheet = false
-                activePopupExtension = ext
-            },
-            onDeleteExtension = viewModel::deleteExtension,
-            onClearError = viewModel::clearExtensionError
-        )
-    }
-
-    activePopupExtension?.let { ext ->
-        ExtensionPopupDialog(
-            extension = ext,
-            createBridge = { viewModel.createExtensionBridge("popup") },
-            onAttachPopupWebView = viewModel::attachPopupWebView,
-            onDismiss = {
-                viewModel.attachPopupWebView(null)
-                activePopupExtension = null
-            }
+            onClose = { viewModel.dismissStartupTelegramNotice() }
         )
     }
 }
@@ -797,7 +765,6 @@ private fun TopBrowserDock(
     onToggleProxy: () -> Unit,
     onFullScreen: () -> Unit,
     onOpenCookiesLogin: () -> Unit,
-    onOpenExtensions: () -> Unit,
     onReload: () -> Unit
 ) {
     var controlsExpanded by remember { mutableStateOf(true) }
@@ -999,14 +966,14 @@ private fun TopBrowserDock(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp),
+                        .height(31.dp),
                     color = SurfaceCard,
-                    shape = RoundedCornerShape(17.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, BorderSubtle)
                 ) {
                     Row(
@@ -1112,7 +1079,7 @@ private fun TopBrowserDock(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(34.dp)
+                        .size(31.dp)
                         .clip(CircleShape)
                         .background(BtnProxyOn)
                         .clickable(onClick = onGoUrl)
@@ -1122,21 +1089,18 @@ private fun TopBrowserDock(
                         Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.action_go),
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            // Compact 10-Button Control Grid (5 on Row 1 + 5 on Row 2 with Extension option)
-            val activeExtensionsCount = remember(uiState.extensions) {
-                uiState.extensions.count { it.enabled }
-            }
+            // Compact 9-Button Control Grid (5 on Row 1 + 4 on Row 2)
             AnimatedVisibility(
                 visible = controlsExpanded,
                 enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1194,7 +1158,7 @@ private fun TopBrowserDock(
                             color = BtnCopyCookies,
                             tag = "btn_copy_cookies",
                             onClick = onCopyCookies,
-                            modifier = Modifier.weight(1.12f)
+                            modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
                             label = "Cookies Login",
@@ -1202,7 +1166,7 @@ private fun TopBrowserDock(
                             color = BtnSheet,
                             tag = "btn_cookies_login",
                             onClick = onOpenCookiesLogin,
-                            modifier = Modifier.weight(1.16f)
+                            modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
                             label = "Full Screen",
@@ -1210,15 +1174,7 @@ private fun TopBrowserDock(
                             color = BtnClearView,
                             tag = "btn_clear_view",
                             onClick = onFullScreen,
-                            modifier = Modifier.weight(1.02f)
-                        )
-                        GridActionPill(
-                            label = if (activeExtensionsCount > 0) "Ext ($activeExtensionsCount)" else "Extension",
-                            icon = Icons.Rounded.Extension,
-                            color = if (activeExtensionsCount > 0) EmeraldLive else BtnExtension,
-                            tag = "btn_extensions",
-                            onClick = onOpenExtensions,
-                            modifier = Modifier.weight(0.95f)
+                            modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
                             label = if (uiState.proxyEnabled) "Proxy ON" else "Proxy",
@@ -1226,7 +1182,7 @@ private fun TopBrowserDock(
                             color = if (uiState.proxyEnabled) EmeraldLive else BtnProxyOff,
                             tag = "btn_proxy_toggle",
                             onClick = onToggleProxy,
-                            modifier = Modifier.weight(0.85f)
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -1268,11 +1224,11 @@ private fun GridActionPill(
         alpha = 1f
     )
 
-    val shape = RoundedCornerShape(7.dp)
+    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier = modifier
             .scale(scale)
-            .height(33.dp)
+            .height(29.dp)
             .clip(shape)
             .background(Brush.verticalGradient(colors = listOf(animatedColor, darkerTone)))
             .clickable(
@@ -1292,14 +1248,14 @@ private fun GridActionPill(
                 Image(
                     painter = painterResource(drawableLogoRes),
                     contentDescription = label,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(11.dp)
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = Color.White,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(11.dp)
                 )
             }
             Text(
@@ -1307,8 +1263,8 @@ private fun GridActionPill(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 8.5.sp,
-                lineHeight = 9.5.sp,
+                fontSize = 8.sp,
+                lineHeight = 9.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -1330,19 +1286,19 @@ private fun TopToggleChip(
 ) {
     Surface(
         color = if (active) activeColor.copy(alpha = 0.18f) else SurfaceCard,
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (active) activeColor else BorderSubtle
         ),
         modifier = modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .height(25.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1350,13 +1306,13 @@ private fun TopToggleChip(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) activeColor else TextMuted,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(11.dp)
             )
             Spacer(Modifier.size(3.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 color = if (active) TextPrimary else TextSecondary,
                 maxLines = 1,

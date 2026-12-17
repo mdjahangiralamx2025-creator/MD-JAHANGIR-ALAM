@@ -8,6 +8,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -23,9 +24,8 @@ data class RelayUpstreamSpec(
 )
 
 /**
- * Lightweight local loopback HTTP proxy (127.0.0.1:<port>) so Android WebView ProxyController
- * can reliably tunnel through authenticated HTTP, HTTPS, and SOCKS5 proxies without hitting
- * ERR_SOCKS_CONNECTION_FAILED or ERR_PROXY_CERTIFICATE_INVALID.
+ * High-speed local loopback HTTP proxy (127.0.0.1:<port>) so Android WebView ProxyController
+ * reliably tunnels through HTTP, HTTPS, and SOCKS5 proxies (with or without auth).
  */
 object LocalProxyRelay {
 
@@ -101,12 +101,12 @@ object LocalProxyRelay {
     private fun handleClient(client: Socket, overrideSpec: RelayUpstreamSpec?) {
         var upstream: Socket? = null
         try {
-            client.soTimeout = 15_000
+            client.soTimeout = 20_000
             client.tcpNoDelay = true
             val clientIn = client.getInputStream()
             val clientOut = client.getOutputStream()
 
-            val headerBytes = readHttpHeaderBlock(clientIn) ?: return
+            val (headerBytes, leftoverBytes) = readHttpHeaderAndLeftover(clientIn) ?: return
             val headerText = String(headerBytes, Charsets.ISO_8859_1)
             val lines = headerText.split("\r\n")
             val requestLine = lines.firstOrNull().orEmpty()
@@ -130,6 +130,13 @@ object LocalProxyRelay {
                 upstream = openTunnelToTarget(spec, targetHost, targetPort)
                 clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
                 clientOut.flush()
+
+                if (leftoverBytes.isNotEmpty()) {
+                    upstream.getOutputStream().apply {
+                        write(leftoverBytes)
+                        flush()
+                    }
+                }
 
                 client.soTimeout = 120_000
                 upstream.soTimeout = 120_000
@@ -174,6 +181,7 @@ object LocalProxyRelay {
                     }
                     val upOut = upstream.getOutputStream()
                     upOut.write(rewritten.toByteArray(Charsets.ISO_8859_1))
+                    if (leftoverBytes.isNotEmpty()) upOut.write(leftoverBytes)
                     upOut.flush()
                 } else {
                     upstream = openUpstreamProxySocket(spec)
@@ -181,7 +189,9 @@ object LocalProxyRelay {
                         append(requestLine).append("\r\n")
                         lines.drop(1).forEach { line ->
                             if (line.isNotEmpty() &&
-                                !line.startsWith("Proxy-Authorization:", ignoreCase = true)
+                                !line.startsWith("Proxy-Authorization:", ignoreCase = true) &&
+                                !line.startsWith("Proxy-Connection:", ignoreCase = true) &&
+                                !line.startsWith("Connection:", ignoreCase = true)
                             ) {
                                 append(line).append("\r\n")
                             }
@@ -189,10 +199,12 @@ object LocalProxyRelay {
                         if (spec.proxy.hasAuth) {
                             append("Proxy-Authorization: ").append(basicProxyAuth(spec.proxy)).append("\r\n")
                         }
-                        append("\r\n")
+                        append("Proxy-Connection: close\r\n")
+                        append("Connection: close\r\n\r\n")
                     }
                     val upOut = upstream.getOutputStream()
                     upOut.write(injected.toByteArray(Charsets.ISO_8859_1))
+                    if (leftoverBytes.isNotEmpty()) upOut.write(leftoverBytes)
                     upOut.flush()
                 }
 
@@ -221,11 +233,17 @@ object LocalProxyRelay {
         }
     }
 
+    private fun resolveBestSocketAddress(host: String, port: Int): InetSocketAddress {
+        val all = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+        val chosen = all?.firstOrNull { it is Inet4Address } ?: all?.firstOrNull()
+        return if (chosen != null) InetSocketAddress(chosen, port) else InetSocketAddress(host, port)
+    }
+
     private fun openUpstreamProxySocket(spec: RelayUpstreamSpec): Socket {
         val raw = Socket()
-        raw.connect(InetSocketAddress(spec.proxy.host, spec.proxy.port), 8_000)
-        raw.soTimeout = 10_000
         raw.tcpNoDelay = true
+        raw.connect(resolveBestSocketAddress(spec.proxy.host, spec.proxy.port), 15_000)
+        raw.soTimeout = 18_000
         return if (spec.proxy.scheme == ProxyScheme.HTTPS && spec.useTlsUpstream) {
             val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
             (factory.createSocket(raw, spec.proxy.host, spec.proxy.port, true) as SSLSocket).apply {
@@ -255,7 +273,7 @@ object LocalProxyRelay {
             out.write(req.toByteArray(Charsets.ISO_8859_1))
             out.flush()
 
-            val respBytes = readHttpHeaderBlock(sock.getInputStream())
+            val (respBytes, _) = readHttpHeaderAndLeftover(sock.getInputStream())
                 ?: throw IOException("Proxy closed connection during CONNECT")
             val statusLine = String(respBytes, Charsets.ISO_8859_1).substringBefore("\r\n")
             val statusCode = statusLine.split(" ").getOrNull(1)?.toIntOrNull() ?: 0
@@ -278,14 +296,13 @@ object LocalProxyRelay {
         targetPort: Int
     ): Socket {
         val sock = Socket()
-        sock.connect(InetSocketAddress(proxy.host, proxy.port), 8_000)
-        sock.soTimeout = 10_000
         sock.tcpNoDelay = true
+        sock.connect(resolveBestSocketAddress(proxy.host, proxy.port), 15_000)
+        sock.soTimeout = 18_000
         try {
             val input = sock.getInputStream()
             val out = sock.getOutputStream()
 
-            // Greeting
             val greeting = if (proxy.hasAuth) {
                 byteArrayOf(0x05, 0x02, 0x00, 0x02)
             } else {
@@ -300,7 +317,7 @@ object LocalProxyRelay {
             }
             val selectedMethod = methodResp[1].toInt() and 0xFF
             when (selectedMethod) {
-                0x00 -> Unit // No auth required
+                0x00 -> Unit
                 0x02 -> {
                     if (!proxy.hasAuth) {
                         throw IOException("SOCKS5 proxy requires Username & Password")
@@ -328,20 +345,33 @@ object LocalProxyRelay {
                 else -> throw IOException("Unsupported SOCKS5 auth method: $selectedMethod")
             }
 
-            // CONNECT using ATYP 0x03 (Domain Name) to prevent DNS leaks
-            val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
-            if (hostBytes.size > 255) {
-                throw IOException("Target hostname too long")
+            val ipv4Literal = parseIpv4Literal(targetHost)
+            val req = if (ipv4Literal != null) {
+                ByteArray(10).apply {
+                    this[0] = 0x05
+                    this[1] = 0x01 // CONNECT
+                    this[2] = 0x00
+                    this[3] = 0x01 // IPv4
+                    System.arraycopy(ipv4Literal, 0, this, 4, 4)
+                    this[8] = ((targetPort shr 8) and 0xFF).toByte()
+                    this[9] = (targetPort and 0xFF).toByte()
+                }
+            } else {
+                val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
+                if (hostBytes.size > 255) {
+                    throw IOException("Target hostname too long")
+                }
+                ByteArray(7 + hostBytes.size).apply {
+                    this[0] = 0x05
+                    this[1] = 0x01 // CONNECT
+                    this[2] = 0x00
+                    this[3] = 0x03 // DOMAINNAME (zero DNS leak)
+                    this[4] = hostBytes.size.toByte()
+                    System.arraycopy(hostBytes, 0, this, 5, hostBytes.size)
+                    this[5 + hostBytes.size] = ((targetPort shr 8) and 0xFF).toByte()
+                    this[6 + hostBytes.size] = (targetPort and 0xFF).toByte()
+                }
             }
-            val req = ByteArray(7 + hostBytes.size)
-            req[0] = 0x05
-            req[1] = 0x01 // CONNECT
-            req[2] = 0x00 // RSV
-            req[3] = 0x03 // DOMAINNAME
-            req[4] = hostBytes.size.toByte()
-            System.arraycopy(hostBytes, 0, req, 5, hostBytes.size)
-            req[5 + hostBytes.size] = ((targetPort shr 8) and 0xFF).toByte()
-            req[6 + hostBytes.size] = (targetPort and 0xFF).toByte()
             out.write(req)
             out.flush()
 
@@ -380,6 +410,18 @@ object LocalProxyRelay {
         }
     }
 
+    private fun parseIpv4Literal(host: String): ByteArray? {
+        val parts = host.split(".")
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for (i in 0 until 4) {
+            val v = parts[i].toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            bytes[i] = v.toByte()
+        }
+        return bytes
+    }
+
     private fun bridgeSockets(a: Socket, b: Socket) {
         val t1 = workerPool.submit {
             pump(a.getInputStream(), b.getOutputStream())
@@ -394,7 +436,7 @@ object LocalProxyRelay {
     }
 
     private fun pump(input: InputStream, output: OutputStream) {
-        val buf = ByteArray(16 * 1024)
+        val buf = ByteArray(32 * 1024)
         try {
             while (true) {
                 val read = input.read(buf)
@@ -407,22 +449,29 @@ object LocalProxyRelay {
         }
     }
 
-    private fun readHttpHeaderBlock(input: InputStream): ByteArray? {
-        val out = ByteArrayOutputStream(512)
-        var state = 0
+    private fun readHttpHeaderAndLeftover(input: InputStream): Pair<ByteArray, ByteArray>? {
+        val out = ByteArrayOutputStream(1024)
+        val chunk = ByteArray(4096)
         while (out.size() < 65_536) {
-            val b = input.read()
-            if (b == -1) {
-                return if (out.size() == 0) null else out.toByteArray()
+            val n = input.read(chunk)
+            if (n == -1) {
+                return if (out.size() == 0) null else (out.toByteArray() to ByteArray(0))
             }
-            out.write(b)
-            state = when {
-                state == 0 && b == '\r'.code -> 1
-                state == 1 && b == '\n'.code -> 2
-                state == 2 && b == '\r'.code -> 3
-                state == 3 && b == '\n'.code -> return out.toByteArray()
-                b == '\r'.code -> 1
-                else -> 0
+            val prevSize = out.size()
+            out.write(chunk, 0, n)
+            val all = out.toByteArray()
+            val scanStart = (prevSize - 3).coerceAtLeast(0)
+            for (i in scanStart until (all.size - 3)) {
+                if (all[i] == '\r'.code.toByte() &&
+                    all[i + 1] == '\n'.code.toByte() &&
+                    all[i + 2] == '\r'.code.toByte() &&
+                    all[i + 3] == '\n'.code.toByte()
+                ) {
+                    val headerEnd = i + 4
+                    val headers = all.copyOfRange(0, headerEnd)
+                    val leftover = if (headerEnd < all.size) all.copyOfRange(headerEnd, all.size) else ByteArray(0)
+                    return headers to leftover
+                }
             }
         }
         throw IOException("HTTP header too large")

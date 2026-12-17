@@ -5,14 +5,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.JzRepository
 import com.example.engine.CookieSnapshot
-import com.example.engine.ExtensionManager
-import com.example.engine.JzWebExtensionBridge
 import com.example.engine.ProxyCheckResult
 import com.example.engine.ProxyNetworkEngine
 import com.example.engine.TwoFactorKeyExtractor
@@ -20,14 +21,11 @@ import com.example.engine.WebViewPrivacyController
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfile
 import com.example.model.DeviceProfileCatalog
-import com.example.model.ExtensionImportResult
 import com.example.model.IdentityGenerator
-import com.example.model.InstalledExtension
 import com.example.model.ProxyItem
 import com.example.model.ProxyParser
 import com.example.model.ProxyScheme
 import com.example.model.VirtualIdentity
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,9 +71,7 @@ data class BrowserUiState(
     val lastExitIp: String = "",
     val isCheckingIp: Boolean = false,
     val activeCookiePreview: CookieSnapshot? = null,
-    val extensions: List<InstalledExtension> = emptyList(),
-    val isImportingExtension: Boolean = false,
-    val extensionError: String? = null
+    val showStartupTelegramNotice: Boolean = true
 )
 
 sealed interface BrowserEffect {
@@ -96,6 +92,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
         const val URL_ACCOUNT_OVERVIEW =
             "https://accountscenter.instagram.com/account_overview/"
+        const val TELEGRAM_URL = "https://t.me/EasyIncomeJobs"
         private const val AUTO_MAC_INTERVAL_MS = 10_000L
     }
 
@@ -122,9 +119,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val lastExitIp: String = "",
         val isCheckingIp: Boolean = false,
         val activeCookiePreview: CookieSnapshot? = null,
-        val extensions: List<InstalledExtension> = emptyList(),
-        val isImportingExtension: Boolean = false,
-        val extensionError: String? = null
+        val showStartupTelegramNotice: Boolean = true
     )
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -169,9 +164,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             lastExitIp = t.lastExitIp,
             isCheckingIp = t.isCheckingIp,
             activeCookiePreview = t.activeCookiePreview,
-            extensions = t.extensions,
-            isImportingExtension = t.isImportingExtension,
-            extensionError = t.extensionError
+            showStartupTelegramNotice = t.showStartupTelegramNotice
         )
     }.stateIn(
         scope = viewModelScope,
@@ -180,45 +173,33 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private var webViewRef: WebView? = null
-    private var bgWebViewRef: WebView? = null
-    private var popupWebViewRef: WebView? = null
     private var hasRedirectedThisSession = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkSignature: String = ""
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val loadedExts = ExtensionManager.loadExtensions(getApplication())
-            _transient.update { it.copy(extensions = loadedExts) }
-            kotlinx.coroutines.withContext(Dispatchers.Main) {
-                syncBackgroundWorkerHost()
-                webViewRef?.let { wv ->
-                    val state = uiState.value
-                    WebViewPrivacyController.attachDocumentStartShield(
-                        webView = wv,
-                        profile = state.selectedDevice,
-                        identity = state.virtualIdentity,
-                        desktopMode = state.desktopMode,
-                        shieldEnabled = state.fingerprintShield,
-                        blockWebRtc = state.fingerprintShield && state.proxyEnabled,
-                        extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs()
-                    )
-                }
-            }
-        }
-
         viewModelScope.launch {
             val persisted = repository.settingsFlow.first()
             val savedProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
                 ?: persisted.proxies.firstOrNull()
             if (persisted.proxyEnabled && savedProxy != null) {
-                if (savedProxy.scheme == ProxyScheme.HTTPS) {
+                if (savedProxy.scheme == ProxyScheme.HTTPS || savedProxy.scheme == ProxyScheme.HTTP) {
                     ProxyNetworkEngine.checkExitIp(savedProxy)
                 }
                 val res = ProxyNetworkEngine.applyWebViewProxy(savedProxy, true)
                 if (res.success) {
                     reloadCurrentOrLoad("https://www.instagram.com/")
+                } else {
+                    ProxyNetworkEngine.applyWebViewProxy(null, false)
+                    repository.setProxyState(false, savedProxy.id)
                 }
+            } else {
+                // Ensure no stale WebView proxy override lingers so VPN / direct traffic works cleanly
+                ProxyNetworkEngine.applyWebViewProxy(null, false)
             }
         }
+
+        registerVpnAndNetworkWatcher()
 
         // Optional background 10s Auto MAC rotation (only active if user explicitly enables it)
         viewModelScope.launch {
@@ -240,6 +221,67 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun registerVpnAndNetworkWatcher() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    handleNetworkChange(cm, network)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    handleNetworkChange(cm, network, capabilities)
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        }
+    }
+
+    private fun handleNetworkChange(
+        cm: ConnectivityManager,
+        network: Network,
+        knownCaps: NetworkCapabilities? = null
+    ) {
+        val caps = knownCaps ?: runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return
+        val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val sig = "${network}_${hasVpn}"
+        if (sig == lastNetworkSignature) return
+        val isFirstEvent = lastNetworkSignature.isEmpty()
+        lastNetworkSignature = sig
+        if (isFirstEvent) return
+
+        viewModelScope.launch {
+            // Brief settle time for Android VPN/network routing table
+            delay(350L)
+            val state = uiState.value
+            if (!state.proxyEnabled) {
+                ProxyNetworkEngine.applyWebViewProxy(null, false)
+            }
+            val wv = webViewRef
+            if (wv != null && (state.pageError != null || state.isLoading || wv.url.isNullOrBlank() || wv.url == "about:blank")) {
+                _transient.update { it.copy(pageError = null) }
+                val target = wv.url?.takeIf { it.startsWith("http") } ?: state.currentUrl
+                wv.stopLoading()
+                wv.loadUrl(normalizeUrl(target))
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+        }
+        networkCallback = null
+    }
+
+    fun dismissStartupTelegramNotice() {
+        _transient.update { it.copy(showStartupTelegramNotice = false) }
+    }
+
     fun attachWebView(webView: WebView) {
         webViewRef = webView
         val state = uiState.value
@@ -249,7 +291,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = state.virtualIdentity,
             desktopMode = state.desktopMode,
             shieldEnabled = state.fingerprintShield,
-            proxyEnabled = state.proxyEnabled,
             softwareRenderMode = state.softwareRenderMode
         )
     }
@@ -260,7 +301,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        proxyEnabled: Boolean,
         softwareRenderMode: Boolean
     ) {
         WebViewPrivacyController.configureWebViewSettings(
@@ -275,8 +315,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = identity,
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
-            blockWebRtc = shieldEnabled && proxyEnabled,
-            extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs()
+            blockWebRtc = shieldEnabled
         )
     }
 
@@ -286,7 +325,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         identity: VirtualIdentity = uiState.value.virtualIdentity,
         desktopMode: Boolean = uiState.value.desktopMode,
         shieldEnabled: Boolean = uiState.value.fingerprintShield,
-        proxyEnabled: Boolean = uiState.value.proxyEnabled,
         softwareRenderMode: Boolean = uiState.value.softwareRenderMode
     ) {
         val wv = webViewRef
@@ -307,7 +345,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = identity,
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
-            proxyEnabled = proxyEnabled,
             softwareRenderMode = softwareRenderMode
         )
         val urlToLoad = targetUrl ?: wv.url?.takeIf { it.startsWith("http") } ?: uiState.value.currentUrl
@@ -325,6 +362,26 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             wv.loadUrl(normalizeUrl(targetUrl))
         } else {
             wv.reload()
+        }
+    }
+
+    fun recoverFromRendererCrash() {
+        webViewRef = null
+        _transient.update {
+            it.copy(
+                pageError = null,
+                isLoading = true,
+                loadProgress = 12,
+                webViewEpoch = it.webViewEpoch + 1
+            )
+        }
+    }
+
+    fun onWebViewResumed() {
+        val wv = webViewRef ?: return
+        runCatching {
+            wv.onResume()
+            wv.resumeTimers()
         }
     }
 
@@ -516,10 +573,18 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             if (reloadAfter) {
-                reloadCurrentOrLoad(
-                    targetUrl = cleanTarget,
-                    identity = nextIdentity
-                )
+                // Spawn a completely fresh WebView instance so TLS session tickets, history.length, and JS state reset cleanly
+                webViewRef = null
+                _transient.update {
+                    it.copy(
+                        currentUrl = cleanTarget,
+                        urlInput = cleanTarget,
+                        pageError = null,
+                        loadProgress = 12,
+                        isLoading = true,
+                        webViewEpoch = it.webViewEpoch + 1
+                    )
+                }
             }
         }
     }
@@ -764,7 +829,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             if (applyRes.success) {
-                reloadCurrentOrLoad(targetUrl = null, proxyEnabled = true)
+                reloadCurrentOrLoad(targetUrl = null)
                 onConnected()
             }
         }
@@ -793,7 +858,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             ProxyNetworkEngine.applyWebViewProxy(null, false)
-            reloadCurrentOrLoad(targetUrl = null, proxyEnabled = false)
+            reloadCurrentOrLoad(targetUrl = null)
             repository.setProxyState(false, uiState.value.activeProxy?.id)
         }
     }
@@ -827,7 +892,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.setProxyState(false, nextActive?.id)
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
                 _transient.update { it.copy(lastExitIp = "") }
-                reloadCurrentOrLoad(targetUrl = null, proxyEnabled = false)
+                reloadCurrentOrLoad(targetUrl = null)
             }
         }
     }
@@ -844,7 +909,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     proxyValidationError = null
                 )
             }
-            reloadCurrentOrLoad(targetUrl = null, proxyEnabled = false)
+            reloadCurrentOrLoad(targetUrl = null)
         }
     }
 
@@ -891,7 +956,17 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     "https://www.instagram.com/"
                 }
-                reloadCurrentOrLoad(targetUrl = target)
+                webViewRef = null
+                _transient.update {
+                    it.copy(
+                        currentUrl = target,
+                        urlInput = target,
+                        pageError = null,
+                        loadProgress = 12,
+                        isLoading = true,
+                        webViewEpoch = it.webViewEpoch + 1
+                    )
+                }
                 onSuccess()
             }
         }
@@ -899,7 +974,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openTelegramChannel(context: Context) {
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/EasyIncomeJobs"))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(TELEGRAM_URL))
             context.startActivity(intent)
         }.onFailure {
             _effects.tryEmit(BrowserEffect.ShowTopStatus("t.me/EasyIncomeJobs"))
@@ -916,195 +991,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA Copied: $cleaned"))
             } else {
                 _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA key not visible"))
-            }
-        }
-    }
-
-    fun attachPopupWebView(webView: WebView?) {
-        popupWebViewRef = webView
-    }
-
-    fun createExtensionBridge(bridgeSource: String = "main"): JzWebExtensionBridge {
-        return JzWebExtensionBridge(
-            context = getApplication(),
-            bridgeSource = bridgeSource,
-            onOpenTab = { targetUrl ->
-                navigateToInput(targetUrl)
-            },
-            onRouteMessage = { source, extId, reqId, msgJson ->
-                val extIdJs = org.json.JSONObject.quote(extId)
-                val reqIdJs = org.json.JSONObject.quote(reqId)
-                val msgArg = org.json.JSONObject.quote(msgJson)
-                val jsCall = "if(window.__jzDispatchExtMessage) window.__jzDispatchExtMessage($extIdJs, $reqIdJs, $msgArg);"
-                when (source) {
-                    "bg" -> {
-                        webViewRef?.evaluateJavascript(jsCall, null)
-                        popupWebViewRef?.evaluateJavascript(jsCall, null)
-                    }
-                    "popup" -> {
-                        val bg = bgWebViewRef
-                        if (bg != null) bg.evaluateJavascript(jsCall, null)
-                        webViewRef?.evaluateJavascript(jsCall, null)
-                    }
-                    else -> {
-                        val bg = bgWebViewRef
-                        if (bg != null) bg.evaluateJavascript(jsCall, null)
-                        popupWebViewRef?.evaluateJavascript(jsCall, null)
-                    }
-                }
-            },
-            onRouteReply = { reqId, replyJson ->
-                val reqIdJs = org.json.JSONObject.quote(reqId)
-                val replyArg = org.json.JSONObject.quote(replyJson)
-                val jsCall = "if(window.__jzDeliverRuntimeReply) window.__jzDeliverRuntimeReply($reqIdJs, $replyArg);"
-                webViewRef?.evaluateJavascript(jsCall, null)
-                bgWebViewRef?.evaluateJavascript(jsCall, null)
-                popupWebViewRef?.evaluateJavascript(jsCall, null)
-            },
-            onDeliverFetchResult = { targetSource, fetchReqId, payloadJson ->
-                val fidJs = org.json.JSONObject.quote(fetchReqId)
-                val payloadArg = org.json.JSONObject.quote(payloadJson)
-                val jsCall = "if(window.__jzDeliverFetchResult) window.__jzDeliverFetchResult($fidJs, $payloadArg);"
-                when (targetSource) {
-                    "bg" -> bgWebViewRef?.evaluateJavascript(jsCall, null)
-                    "popup" -> popupWebViewRef?.evaluateJavascript(jsCall, null)
-                    else -> webViewRef?.evaluateJavascript(jsCall, null)
-                }
-            },
-            onExecuteScriptInMain = { _, code ->
-                webViewRef?.evaluateJavascript(code, null)
-            },
-            onReadCookiesHeader = {
-                WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl).rawCookieHeader
-            }
-        )
-    }
-
-    @android.annotation.SuppressLint("SetJavaScriptEnabled")
-    private fun syncBackgroundWorkerHost() {
-        val hasBg = ExtensionManager.hasEnabledBackgroundExtensions()
-        if (!hasBg) {
-            bgWebViewRef?.let { old ->
-                runCatching {
-                    old.stopLoading()
-                    old.destroy()
-                }
-            }
-            bgWebViewRef = null
-            return
-        }
-        val bg = bgWebViewRef ?: WebView(getApplication()).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadsImagesAutomatically = false
-            settings.allowFileAccess = true
-            addJavascriptInterface(createExtensionBridge("bg"), "JzExtBridge")
-            webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: WebView,
-                    request: android.webkit.WebResourceRequest
-                ): android.webkit.WebResourceResponse? {
-                    return ExtensionManager.interceptExtensionAsset(getApplication(), request.url)
-                }
-            }
-        }.also { bgWebViewRef = it }
-
-        val html = ExtensionManager.buildBackgroundHostHtml()
-        bg.loadDataWithBaseURL(
-            "https://${ExtensionManager.EXT_ASSET_HOST}/",
-            html,
-            "text/html",
-            "UTF-8",
-            null
-        )
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        bgWebViewRef?.let {
-            runCatching {
-                it.stopLoading()
-                it.destroy()
-            }
-        }
-        bgWebViewRef = null
-        popupWebViewRef = null
-    }
-
-    fun clearExtensionError() {
-        _transient.update { it.copy(extensionError = null) }
-    }
-
-    fun importExtensionZip(uri: Uri) {
-        if (_transient.value.isImportingExtension) return
-        viewModelScope.launch {
-            _transient.update { it.copy(isImportingExtension = true, extensionError = null) }
-            when (val res = ExtensionManager.installFromZipUri(getApplication(), uri)) {
-                is ExtensionImportResult.Success -> {
-                    val refreshed = ExtensionManager.loadExtensions(getApplication())
-                    _transient.update {
-                        it.copy(
-                            extensions = refreshed,
-                            isImportingExtension = false,
-                            extensionError = null
-                        )
-                    }
-                    syncBackgroundWorkerHost()
-                    syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = true)
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("Added: ${res.extension.name}"))
-                }
-                is ExtensionImportResult.Error -> {
-                    _transient.update {
-                        it.copy(
-                            isImportingExtension = false,
-                            extensionError = res.message
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun toggleExtensionEnabled(id: String, enabled: Boolean) {
-        viewModelScope.launch {
-            val updated = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                ExtensionManager.setExtensionEnabled(getApplication(), id, enabled)
-            }
-            _transient.update { it.copy(extensions = updated) }
-            syncBackgroundWorkerHost()
-            syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = enabled)
-        }
-    }
-
-    fun deleteExtension(id: String) {
-        viewModelScope.launch {
-            val updated = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                ExtensionManager.removeExtension(getApplication(), id)
-            }
-            _transient.update { it.copy(extensions = updated) }
-            syncBackgroundWorkerHost()
-            syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = false)
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Extension removed"))
-        }
-    }
-
-    private fun syncExtensionsIntoWebView(runImmediatelyOnCurrentPage: Boolean) {
-        val wv = webViewRef ?: return
-        val state = uiState.value
-        syncWarmWebViewConfig(
-            webView = wv,
-            profile = state.selectedDevice,
-            identity = state.virtualIdentity,
-            desktopMode = state.desktopMode,
-            shieldEnabled = state.fingerprintShield,
-            proxyEnabled = state.proxyEnabled,
-            softwareRenderMode = state.softwareRenderMode
-        )
-        if (runImmediatelyOnCurrentPage) {
-            val url = wv.url ?: state.currentUrl
-            val js = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
-            if (js.isNotBlank()) {
-                wv.evaluateJavascript(js, null)
             }
         }
     }

@@ -13,7 +13,6 @@
     <string name="action_proxy_off">Proxy: OFF</string>
     <string name="action_clear_view">Clear View</string>
     <string name="action_cookies_login">Cookies Login</string>
-    <string name="action_extension">Extension</string>
     <string name="action_next">Next</string>
     <string name="action_reload">Reload</string>
     <string name="action_telegram">Telegram</string>

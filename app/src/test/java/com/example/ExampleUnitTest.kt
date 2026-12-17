@@ -1,9 +1,11 @@
 package com.example
 
-import com.example.engine.ExtensionManager
 import com.example.engine.TwoFactorKeyExtractor
+import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
-import com.example.model.ExtensionContentRule
+import com.example.model.IdentityGenerator
+import com.example.model.ProxyParser
+import com.example.model.ProxyScheme
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -24,51 +26,32 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun extensionPatternMatcher_matchesInstagramAndAllUrls() {
-    assertTrue(ExtensionManager.patternMatchesUrl("<all_urls>", "https://www.instagram.com/"))
-    assertTrue(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://www.instagram.com/accounts/emailsignup/"))
-    assertTrue(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://accountscenter.instagram.com/"))
-    assertFalse(ExtensionManager.patternMatchesUrl("*://*.instagram.com/*", "https://google.com/"))
+  fun proxyParser_parsesHttpHttpsAndSocks5() {
+    val p1 = ProxyParser.parseSingle("192.168.1.10:8080:user1:pass1")
+    assertNotNull(p1)
+    assertEquals(ProxyScheme.HTTP, p1!!.scheme)
+    assertEquals("192.168.1.10", p1.host)
+    assertEquals(8080, p1.port)
+    assertEquals("user1", p1.username)
+    assertEquals("pass1", p1.password)
 
-    val rule = ExtensionContentRule(
-      matches = listOf("*://*.instagram.com/*"),
-      excludeMatches = listOf("*://www.instagram.com/accounts/login/*")
-    )
-    assertTrue(ExtensionManager.ruleMatchesUrl(rule, "https://www.instagram.com/accounts/emailsignup/"))
-    assertFalse(ExtensionManager.ruleMatchesUrl(rule, "https://www.instagram.com/accounts/login/"))
+    val p2 = ProxyParser.parseSingle("socks5://u2:p2@proxy.example.com:1080")
+    assertNotNull(p2)
+    assertEquals(ProxyScheme.SOCKS5, p2!!.scheme)
+    assertEquals("proxy.example.com", p2.host)
+    assertEquals(1080, p2.port)
   }
 
   @Test
-  fun extensionPatternMatcher_matchesRecaptchaAndCaptchaIframes() {
-    assertTrue(
-      ExtensionManager.patternMatchesUrl(
-        "*://*.google.com/recaptcha/*",
-        "https://www.google.com/recaptcha/api2/bframe?hl=en&v=xyz"
-      )
-    )
-    assertTrue(
-      ExtensionManager.patternMatchesUrl(
-        "*://*.google.com/recaptcha/*",
-        "https://google.com/recaptcha/enterprise/anchor"
-      )
-    )
-    assertTrue(
-      ExtensionManager.patternMatchesUrl(
-        "*://*.recaptcha.net/*",
-        "https://www.recaptcha.net/recaptcha/api2/anchor?k=123"
-      )
-    )
-    assertTrue(
-      ExtensionManager.patternMatchesUrl(
-        "*://*.hcaptcha.com/*",
-        "https://newassets.hcaptcha.com/captcha/v1/123/static/hcaptcha.html"
-      )
-    )
-    assertFalse(
-      ExtensionManager.patternMatchesUrl(
-        "*://*.google.com/recaptcha/*",
-        "https://www.google.com/search?q=test"
-      )
-    )
+  fun cookieInputParser_and_identityGenerator_workCorrectly() {
+    val cookies = CookieInputParser.parseToMap("sessionid=abc123; csrftoken=xyz; ds_user_id=999")
+    assertEquals("abc123", cookies["sessionid"])
+    assertEquals("xyz", cookies["csrftoken"])
+    assertEquals("999", cookies["ds_user_id"])
+
+    val id1 = IdentityGenerator.randomVirtualIdentity("chrome_s24_ultra")
+    val id2 = IdentityGenerator.randomVirtualIdentity("chrome_s24_ultra")
+    assertTrue(id1.virtualMac.matches(Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")))
+    assertTrue(id2.deviceSerial.startsWith("JZ"))
   }
 }

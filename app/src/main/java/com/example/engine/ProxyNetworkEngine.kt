@@ -44,8 +44,15 @@ object ProxyNetworkEngine {
         }
     }
 
-    // Remembers whether an HTTPS-labeled proxy expects TLS-to-proxy (true) or plain HTTP CONNECT (false)
+    // Remembers whether a proxy expects TLS-to-proxy (true) or plain HTTP CONNECT (false)
     private val tlsUpstreamCache = ConcurrentHashMap<String, Boolean>()
+
+    private val ipEndpoints = listOf(
+        "https://api.ipify.org",
+        "https://icanhazip.com",
+        "https://checkip.amazonaws.com",
+        "https://ifconfig.me/ip"
+    )
 
     suspend fun applyWebViewProxy(proxy: ProxyItem?, enabled: Boolean): ProxyApplyResult {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -56,11 +63,7 @@ object ProxyNetworkEngine {
         }
 
         val localPort = if (enabled && proxy != null) {
-            val useTls = if (proxy.scheme == ProxyScheme.HTTPS) {
-                tlsUpstreamCache[cacheKey(proxy)] ?: false
-            } else {
-                false
-            }
+            val useTls = tlsUpstreamCache[cacheKey(proxy)] ?: false
             withContext(Dispatchers.IO) {
                 LocalProxyRelay.startOrUpdate(proxy, useTls)
             }
@@ -83,6 +86,8 @@ object ProxyNetworkEngine {
                         val localProxyUrl = "http://127.0.0.1:$localPort"
                         val config = ProxyConfig.Builder()
                             .addProxyRule(localProxyUrl)
+                            .addBypassRule("127.0.0.1")
+                            .addBypassRule("localhost")
                             .build()
 
                         controller.setProxyOverride(config, mainExecutor) {
@@ -112,7 +117,6 @@ object ProxyNetworkEngine {
         }
 
         if (proxy.scheme == ProxyScheme.HTTPS) {
-            // Try TLS-to-proxy first; if proxy uses standard HTTP CONNECT (like most residential proxies), fall back automatically
             val tlsResult = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = true))
             if (tlsResult.success) {
                 tlsUpstreamCache[cacheKey(proxy)] = true
@@ -126,6 +130,24 @@ object ProxyNetworkEngine {
             return@withContext plainConnectResult
         }
 
+        if (proxy.scheme == ProxyScheme.HTTP) {
+            val plainResult = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = false))
+            if (plainResult.success) {
+                tlsUpstreamCache[cacheKey(proxy)] = false
+                return@withContext plainResult
+            }
+            // If not an auth (407) or DNS/refused failure, also check if upstream expects TLS-to-proxy
+            val errLower = plainResult.error.lowercase()
+            if (!errLower.contains("407") && !errLower.contains("refused") && !errLower.contains("not found")) {
+                val tlsFallback = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = true))
+                if (tlsFallback.success) {
+                    tlsUpstreamCache[cacheKey(proxy)] = true
+                    return@withContext tlsFallback
+                }
+            }
+            return@withContext plainResult
+        }
+
         return@withContext executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = false))
     }
 
@@ -134,20 +156,20 @@ object ProxyNetworkEngine {
         return try {
             if (proxySpec == null) {
                 val client = OkHttpClient.Builder()
-                    .connectTimeout(9, TimeUnit.SECONDS)
-                    .readTimeout(9, TimeUnit.SECONDS)
-                    .writeTimeout(9, TimeUnit.SECONDS)
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
+                    .writeTimeout(10, TimeUnit.SECONDS)
                     .build()
-                runIpifyRequest(client, start)
+                runMultiEndpointCheck(client, start, fallbackHost = "")
             } else {
                 LocalProxyRelay.withTempRelay(proxySpec) { tempPort ->
                     val client = OkHttpClient.Builder()
                         .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", tempPort)))
-                        .connectTimeout(11, TimeUnit.SECONDS)
-                        .readTimeout(11, TimeUnit.SECONDS)
-                        .writeTimeout(11, TimeUnit.SECONDS)
+                        .connectTimeout(14, TimeUnit.SECONDS)
+                        .readTimeout(14, TimeUnit.SECONDS)
+                        .writeTimeout(14, TimeUnit.SECONDS)
                         .build()
-                    runIpifyRequest(client, start)
+                    runMultiEndpointCheck(client, start, fallbackHost = proxySpec.proxy.host)
                 }
             }
         } catch (_: UnknownHostException) {
@@ -179,33 +201,78 @@ object ProxyNetworkEngine {
         }
     }
 
-    private fun runIpifyRequest(client: OkHttpClient, startMs: Long): ProxyCheckResult {
-        val req = Request.Builder()
-            .url("https://api.ipify.org")
-            .header("User-Agent", "Mozilla/5.0")
-            .build()
-
-        client.newCall(req).execute().use { resp ->
-            val elapsed = System.currentTimeMillis() - startMs
-            val body = resp.body?.string()?.trim().orEmpty()
-            return when {
-                resp.code == 407 -> ProxyCheckResult(
-                    success = false,
-                    latencyMs = elapsed,
-                    error = "Wrong Proxy Username or Password (407)"
-                )
-                resp.isSuccessful && body.isNotBlank() && body.length <= 64 -> ProxyCheckResult(
-                    success = true,
-                    ipAddress = body,
-                    latencyMs = elapsed
-                )
-                else -> ProxyCheckResult(
-                    success = false,
-                    latencyMs = elapsed,
-                    error = "Incorrect or Dead Proxy (HTTP ${resp.code})"
-                )
+    private fun runMultiEndpointCheck(
+        client: OkHttpClient,
+        startMs: Long,
+        fallbackHost: String
+    ): ProxyCheckResult {
+        var lastError = "Connection failed"
+        for (endpoint in ipEndpoints) {
+            try {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val elapsed = System.currentTimeMillis() - startMs
+                    val body = resp.body?.string()?.trim().orEmpty()
+                    if (resp.code == 407) {
+                        return ProxyCheckResult(
+                            success = false,
+                            latencyMs = elapsed,
+                            error = "Wrong Proxy Username or Password (407)"
+                        )
+                    }
+                    if (resp.isSuccessful && body.isNotBlank() && body.length <= 64 && !body.contains("<")) {
+                        return ProxyCheckResult(
+                            success = true,
+                            ipAddress = body,
+                            latencyMs = elapsed
+                        )
+                    }
+                    lastError = "Proxy HTTP ${resp.code}"
+                }
+            } catch (e: Exception) {
+                val msg = e.localizedMessage.orEmpty()
+                if (msg.contains("407")) {
+                    return ProxyCheckResult(
+                        success = false,
+                        latencyMs = System.currentTimeMillis() - startMs,
+                        error = "Wrong Proxy Username or Password (407)"
+                    )
+                }
+                if (msg.isNotBlank()) lastError = msg
             }
         }
+
+        // Final fallback: verify Instagram reachability directly if all IP-echo sites were blocked by the proxy
+        if (fallbackHost.isNotBlank()) {
+            runCatching {
+                val igReq = Request.Builder()
+                    .url("https://www.instagram.com/robots.txt")
+                    .header("User-Agent", "Mozilla/5.0")
+                    .build()
+                client.newCall(igReq).execute().use { resp ->
+                    if (resp.code in 200..399) {
+                        return ProxyCheckResult(
+                            success = true,
+                            ipAddress = fallbackHost,
+                            latencyMs = System.currentTimeMillis() - startMs
+                        )
+                    }
+                }
+            }
+        }
+
+        return ProxyCheckResult(
+            success = false,
+            latencyMs = System.currentTimeMillis() - startMs,
+            error = if (lastError.contains("refused", true)) {
+                "Wrong Proxy Port or Server Refused"
+            } else {
+                "Incorrect or Dead Proxy ($lastError)"
+            }
+        )
     }
 
     private fun cacheKey(proxy: ProxyItem): String = "${proxy.host.lowercase()}:${proxy.port}"

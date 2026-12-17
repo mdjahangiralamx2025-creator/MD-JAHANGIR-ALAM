@@ -30,7 +30,7 @@ data class CookieSnapshot(
 
 object WebViewPrivacyController {
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val scriptHandlers = WeakHashMap<WebView, ScriptHandler>()
     private val scriptHashes = WeakHashMap<WebView, Int>()
 
@@ -68,7 +68,7 @@ object WebViewPrivacyController {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        webView.setBackgroundColor(Color.rgb(11, 15, 23))
+        webView.setBackgroundColor(Color.rgb(15, 23, 42))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -104,7 +104,7 @@ object WebViewPrivacyController {
         settings.allowFileAccess = true
         settings.userAgentString = syncedUa
 
-        // Strip X-Requested-With: <packageName> header so Meta/Instagram does not see an embedded Android app package
+        // Strip X-Requested-With header so Meta/Instagram treats traffic as a regular browser
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             runCatching {
                 WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
@@ -126,10 +126,8 @@ object WebViewPrivacyController {
         identity: VirtualIdentity,
         desktopMode: Boolean,
         shieldEnabled: Boolean,
-        blockWebRtc: Boolean,
-        extraDocumentStartJs: String = ""
+        blockWebRtc: Boolean
     ) {
-        runCatching { scriptHandlers.remove(webView)?.remove() }
         val (_, majorVer) = resolveChromiumVersions(webView.context)
         val shieldScript = if (shieldEnabled) {
             buildAntiCorrelationJs(
@@ -141,23 +139,20 @@ object WebViewPrivacyController {
                 chromiumMajor = majorVer
             )
         } else ""
-        val combined = buildString {
-            if (shieldScript.isNotBlank()) append(shieldScript).append('\n')
-            if (extraDocumentStartJs.isNotBlank()) append(extraDocumentStartJs)
-        }
-        val hash = combined.hashCode()
+
+        val hash = shieldScript.hashCode()
         if (scriptHashes[webView] == hash && scriptHandlers.containsKey(webView)) {
             return
         }
         runCatching { scriptHandlers.remove(webView)?.remove() }
-        if (combined.isBlank()) {
+        if (shieldScript.isBlank()) {
             scriptHashes.remove(webView)
             return
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
                 scriptHandlers[webView] =
-                    WebViewCompat.addDocumentStartJavaScript(webView, combined, setOf("*"))
+                    WebViewCompat.addDocumentStartJavaScript(webView, shieldScript, setOf("*"))
                 scriptHashes[webView] = hash
             }
         }
@@ -183,6 +178,7 @@ object WebViewPrivacyController {
                     clearCache(true)
                     clearFormData()
                     clearHistory()
+                    clearSslPreferences()
                 }
             }
             runCatching {
@@ -200,7 +196,7 @@ object WebViewPrivacyController {
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
                 cookieManager.flush()
-                mainHandler.postDelayed({ onDone() }, 15L)
+                mainHandler.postDelayed({ onDone() }, 20L)
             }
         }
     }
@@ -268,7 +264,7 @@ object WebViewPrivacyController {
         chromiumMajor: String = "131"
     ): String {
         if (!shieldEnabled) return ""
-        val isIosSafari = !desktopMode && profile.platform.equals("iPhone", ignoreCase = true)
+        val isIosSafari = !desktopMode && (profile.platform.equals("iPhone", ignoreCase = true) || profile.browserId == "safari")
         val isDesktopMac = desktopMode && profile.desktopUserAgent.contains("Macintosh", ignoreCase = true)
 
         val effectivePlatform = when {
@@ -278,6 +274,7 @@ object WebViewPrivacyController {
         }
         val effectiveVendor = when {
             isIosSafari || isDesktopMac -> "Apple Computer, Inc."
+            profile.browserId == "firefox" -> ""
             else -> profile.vendor
         }
         val platformJs = JSONObject.quote(effectivePlatform)
@@ -303,39 +300,63 @@ object WebViewPrivacyController {
         val glVendorJs = JSONObject.quote(webglVendor)
         val glRendererJs = JSONObject.quote(webglRenderer)
 
-        val isFirefox = profile.name.contains("Firefox", ignoreCase = true)
+        val isFirefox = profile.browserId == "firefox"
         val chMajorJs = JSONObject.quote(chromiumMajor)
         val chModelJs = JSONObject.quote(profile.osBadge.substringAfter("•").trim())
         val chromeOrSafariPatch = if (isIosSafari || isDesktopMac || isFirefox) {
-            "try { if ('userAgentData' in navigator) Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true }); } catch (e) {}"
+            """
+            try {
+              if ('userAgentData' in navigator) {
+                defineNativeGetter(Navigator.prototype, 'userAgentData', function userAgentData() { return undefined; });
+              }
+            } catch (e) {}
+            """.trimIndent()
         } else {
             val chPlatform = JSONObject.quote(if (desktopMode) "Windows" else "Android")
             val chMobile = if (desktopMode) "false" else "true"
-            val brandName = when {
-                profile.name.contains("Opera", ignoreCase = true) -> "Opera"
-                profile.name.contains("Edge", ignoreCase = true) -> "Microsoft Edge"
-                profile.name.contains("Brave", ignoreCase = true) -> "Brave"
-                profile.name.contains("Vivaldi", ignoreCase = true) -> "Vivaldi"
-                profile.name.contains("Samsung", ignoreCase = true) -> "Samsung Internet"
+            val brandName = when (profile.browserId) {
+                "opera", "opera_gx" -> "Opera"
+                "edge" -> "Microsoft Edge"
+                "brave" -> "Brave"
+                "vivaldi" -> "Vivaldi"
+                "samsung" -> "Samsung Internet"
                 else -> "Google Chrome"
             }
             val brandJs = JSONObject.quote(brandName)
             """
             try {
-              if (!window.chrome) window.chrome = { app: { isInstalled: false }, runtime: {} };
               if (navigator.userAgentData) {
                 const origUad = navigator.userAgentData;
-                const cleanBrands = [{ brand: 'Chromium', version: $chMajorJs }, { brand: $brandJs, version: $chMajorJs }, { brand: 'Not_A Brand', version: '24' }];
-                Object.defineProperty(navigator, 'userAgentData', {
-                  get: () => ({
-                    brands: cleanBrands,
-                    mobile: $chMobile,
-                    platform: $chPlatform,
-                    getHighEntropyValues: (hints) => origUad.getHighEntropyValues ? origUad.getHighEntropyValues(hints).then(v => Object.assign({}, v, { brands: cleanBrands, fullVersionList: cleanBrands, platform: $chPlatform, mobile: $chMobile, model: $chModelJs })) : Promise.resolve({ brands: cleanBrands, platform: $chPlatform, mobile: $chMobile, model: $chModelJs }),
-                    toJSON: () => ({ brands: cleanBrands, mobile: $chMobile, platform: $chPlatform })
-                  }),
-                  configurable: true
-                });
+                const cleanBrands = [
+                  { brand: 'Chromium', version: $chMajorJs },
+                  { brand: $brandJs, version: $chMajorJs },
+                  { brand: 'Not_A Brand', version: '24' }
+                ];
+                const getHighEntropyValues = makeNative(function getHighEntropyValues(hints) {
+                  if (origUad.getHighEntropyValues) {
+                    return origUad.getHighEntropyValues(hints).then(function(v) {
+                      return Object.assign({}, v, {
+                        brands: cleanBrands,
+                        fullVersionList: cleanBrands,
+                        platform: $chPlatform,
+                        mobile: $chMobile,
+                        model: $chModelJs
+                      });
+                    });
+                  }
+                  return Promise.resolve({ brands: cleanBrands, platform: $chPlatform, mobile: $chMobile, model: $chModelJs });
+                }, 'getHighEntropyValues');
+                const toJSON = makeNative(function toJSON() {
+                  return { brands: cleanBrands, mobile: $chMobile, platform: $chPlatform };
+                }, 'toJSON');
+                const fakeUad = {
+                  brands: cleanBrands,
+                  mobile: $chMobile,
+                  platform: $chPlatform,
+                  getHighEntropyValues: getHighEntropyValues,
+                  toJSON: toJSON
+                };
+                defineNativeGetter(Navigator.prototype, 'userAgentData', function userAgentData() { return fakeUad; });
               }
             } catch (e) {}
             """.trimIndent()
@@ -345,7 +366,7 @@ object WebViewPrivacyController {
             """
             try {
               if ('ontouchstart' in window) { delete window.ontouchstart; }
-              Object.defineProperty(window, 'ontouchstart', { get: () => undefined, configurable: true });
+              defineNativeGetter(window, 'ontouchstart', function ontouchstart() { return undefined; });
             } catch (e) {}
             """.trimIndent()
         } else ""
@@ -355,10 +376,10 @@ object WebViewPrivacyController {
             try {
               const OrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
               if (OrigRTC) {
-                const SafeRTC = function(config, constraints) {
+                const SafeRTC = makeNative(function RTCPeerConnection(config, constraints) {
                   const cleanConfig = Object.assign({}, config || {}, { iceServers: [] });
                   return new OrigRTC(cleanConfig, constraints);
-                };
+                }, 'RTCPeerConnection');
                 SafeRTC.prototype = OrigRTC.prototype;
                 window.RTCPeerConnection = SafeRTC;
                 if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = SafeRTC;
@@ -369,71 +390,112 @@ object WebViewPrivacyController {
 
         return """
             (function() {
-              if (window.__jzShieldApplied) return;
-              window.__jzShieldApplied = true;
-              try { Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'platform', { get: () => $platformJs, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'vendor', { get: () => $vendorJs, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => $hw, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => $mem, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => $touchPoints, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'language', { get: () => $langJs, configurable: true }); } catch (e) {}
-              try { Object.defineProperty(Navigator.prototype, 'languages', { get: () => [$langJs, $langShortJs], configurable: true }); } catch (e) {}
+              const S_KEY = Symbol.for('jz_shield_state');
+              if (window[S_KEY] && window[S_KEY].applied) return;
+              window[S_KEY] = { applied: true, canvasSeed: $canvasSeed };
+
+              // Native-code toString cloak so BotGuard/Meta prototype integrity checks pass
+              const nativeNames = new WeakMap();
+              const origToStr = Function.prototype.toString;
+              const safeToStr = function toString() {
+                if (nativeNames.has(this)) {
+                  return 'function ' + nativeNames.get(this) + '() { [native code] }';
+                }
+                return origToStr.call(this);
+              };
+              nativeNames.set(safeToStr, 'toString');
+              try {
+                Object.defineProperty(Function.prototype, 'toString', {
+                  value: safeToStr,
+                  writable: true,
+                  configurable: true
+                });
+              } catch (e) {}
+
+              function makeNative(fn, name) {
+                if (typeof fn === 'function') nativeNames.set(fn, name || fn.name || '');
+                return fn;
+              }
+              function defineNativeGetter(target, prop, getterFn) {
+                try {
+                  nativeNames.set(getterFn, 'get ' + prop);
+                  Object.defineProperty(target, prop, {
+                    get: getterFn,
+                    enumerable: true,
+                    configurable: true
+                  });
+                } catch (e) {}
+              }
+
+              try {
+                if (navigator.webdriver) {
+                  defineNativeGetter(Navigator.prototype, 'webdriver', function webdriver() { return false; });
+                }
+              } catch (e) {}
+              defineNativeGetter(Navigator.prototype, 'platform', function platform() { return $platformJs; });
+              defineNativeGetter(Navigator.prototype, 'vendor', function vendor() { return $vendorJs; });
+              defineNativeGetter(Navigator.prototype, 'hardwareConcurrency', function hardwareConcurrency() { return $hw; });
+              defineNativeGetter(Navigator.prototype, 'deviceMemory', function deviceMemory() { return $mem; });
+              defineNativeGetter(Navigator.prototype, 'maxTouchPoints', function maxTouchPoints() { return $touchPoints; });
+              defineNativeGetter(Navigator.prototype, 'language', function language() { return $langJs; });
+              defineNativeGetter(Navigator.prototype, 'languages', function languages() { return [$langJs, $langShortJs]; });
+
               try {
                 const isDesk = ${if (desktopMode) "true" else "false"};
                 const realW = (window.innerWidth && window.innerWidth > 200) ? Math.round(window.innerWidth) : $scrW;
+                const realH = (window.innerHeight && window.innerHeight > 300) ? Math.round(window.innerHeight) : $scrH;
                 const targetW = isDesk ? $scrW : realW;
-                const targetH = isDesk ? $scrH : Math.max($scrH, window.innerHeight || $scrH);
-                Object.defineProperty(Screen.prototype, 'width', { get: () => targetW, configurable: true });
-                Object.defineProperty(Screen.prototype, 'height', { get: () => targetH, configurable: true });
-                Object.defineProperty(Screen.prototype, 'availWidth', { get: () => targetW, configurable: true });
-                Object.defineProperty(Screen.prototype, 'availHeight', { get: () => targetH, configurable: true });
-                Object.defineProperty(Screen.prototype, 'colorDepth', { get: () => 24, configurable: true });
-                Object.defineProperty(Screen.prototype, 'pixelDepth', { get: () => 24, configurable: true });
-                if (!isDesk) {
-                  Object.defineProperty(window, 'outerWidth', { get: () => targetW, configurable: true });
-                  Object.defineProperty(window, 'outerHeight', { get: () => targetH, configurable: true });
-                }
+                const targetH = isDesk ? $scrH : Math.max($scrH, realH);
+                defineNativeGetter(Screen.prototype, 'width', function width() { return targetW; });
+                defineNativeGetter(Screen.prototype, 'height', function height() { return targetH; });
+                defineNativeGetter(Screen.prototype, 'availWidth', function availWidth() { return targetW; });
+                defineNativeGetter(Screen.prototype, 'availHeight', function availHeight() { return targetH; });
+                defineNativeGetter(Screen.prototype, 'colorDepth', function colorDepth() { return 24; });
+                defineNativeGetter(Screen.prototype, 'pixelDepth', function pixelDepth() { return 24; });
               } catch (e) {}
+
+              // Non-destructive offscreen canvas clone tweak (preserves page rendering & consistent hash)
               try {
-                window.__jzCanvasSeed = $canvasSeed;
-                if (!window.__jzCanvasPatched) {
-                  window.__jzCanvasPatched = true;
+                if (!window[S_KEY].canvasPatched) {
+                  window[S_KEY].canvasPatched = true;
                   const origToDataUrl = HTMLCanvasElement.prototype.toDataURL;
-                  HTMLCanvasElement.prototype.toDataURL = function() {
+                  HTMLCanvasElement.prototype.toDataURL = makeNative(function toDataURL() {
                     try {
-                      if (this.width > 16 && this.height > 16 && this.width <= 512 && this.height <= 512) {
-                        const ctx = this.getContext('2d');
-                        if (ctx) {
-                          const s = Number(window.__jzCanvasSeed || 0);
-                          const shiftR = (s % 3) - 1;
-                          const shiftG = ((s >> 2) % 3) - 1;
-                          const shiftB = ((s >> 4) % 3) - 1;
-                          const img = ctx.getImageData(0, 0, 2, 2);
-                          img.data[0] = (img.data[0] + shiftR + 256) % 256;
-                          img.data[1] = (img.data[1] + shiftG + 256) % 256;
-                          img.data[2] = (img.data[2] + shiftB + 256) % 256;
-                          ctx.putImageData(img, 0, 0);
+                      if (this.width > 16 && this.height > 16 && this.width <= 600 && this.height <= 600) {
+                        const clone = document.createElement('canvas');
+                        clone.width = this.width;
+                        clone.height = this.height;
+                        const cctx = clone.getContext('2d');
+                        if (cctx) {
+                          cctx.drawImage(this, 0, 0);
+                          const s = Number((window[S_KEY] && window[S_KEY].canvasSeed) || 1);
+                          const img = cctx.getImageData(0, 0, 1, 1);
+                          img.data[0] = (img.data[0] + (s % 3) - 1 + 256) % 256;
+                          img.data[1] = (img.data[1] + ((s >> 2) % 3) - 1 + 256) % 256;
+                          cctx.putImageData(img, 0, 0);
+                          return origToDataUrl.apply(clone, arguments);
                         }
                       }
                     } catch (e) {}
                     return origToDataUrl.apply(this, arguments);
-                  };
+                  }, 'toDataURL');
                 }
               } catch (e) {}
+
               try {
                 const patchGl = function(proto) {
                   if (!proto || !proto.getParameter) return;
                   const orig = proto.getParameter;
-                  proto.getParameter = function(param) {
+                  proto.getParameter = makeNative(function getParameter(param) {
                     if (param === 37445) return $glVendorJs;
                     if (param === 37446) return $glRendererJs;
                     return orig.apply(this, arguments);
-                  };
+                  }, 'getParameter');
                 };
                 patchGl(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
                 patchGl(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
               } catch (e) {}
+
               $desktopTouchMask
               $chromeOrSafariPatch
               $webRtcIceSanitizer
@@ -447,9 +509,11 @@ object WebViewPrivacyController {
         return """
             (function() {
               try {
-                window.__jzCanvasSeed = ${identity.canvasNoiseSeed};
-                window.__jzVirtualMac = $macJs;
-                window.__jzDeviceSerial = $serialJs;
+                const st = window[Symbol.for('jz_shield_state')] || {};
+                st.canvasSeed = ${identity.canvasNoiseSeed};
+                st.mac = $macJs;
+                st.serial = $serialJs;
+                window[Symbol.for('jz_shield_state')] = st;
               } catch (e) {}
             })();
         """.trimIndent()
