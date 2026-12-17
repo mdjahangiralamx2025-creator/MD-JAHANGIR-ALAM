@@ -19,6 +19,7 @@ data class InstalledExtension(
     val folderName: String,
     val popupPath: String? = null,
     val backgroundScriptPath: String? = null,
+    val backgroundScripts: List<String> = emptyList(),
     val contentScriptsCount: Int = 0,
     val matchesSummary: List<String> = emptyList(),
     val installedAt: Long = System.currentTimeMillis()

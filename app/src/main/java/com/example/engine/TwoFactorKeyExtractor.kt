@@ -136,10 +136,10 @@ object TwoFactorKeyExtractor {
               document.addEventListener('click', function(ev) {
                 try {
                   var target = ev.target;
-                  for (var depth = 0; depth < 5 && target; depth++, target = target.parentElement) {
+                  for (var depth = 0; depth < 4 && target; depth++, target = target.parentElement) {
                     var raw = (target.value !== undefined && target.value !== null)
                       ? String(target.value)
-                      : (target.innerText || target.textContent || '');
+                      : (target.textContent || '');
                     raw = raw.trim().replace(/\s+/g, ' ');
                     if (raw.length >= 12 && raw.length <= 64 && !/[a-z_]/.test(raw)) {
                       var compact = raw.replace(/[\s\-]+/g, '');
@@ -153,13 +153,20 @@ object TwoFactorKeyExtractor {
               }, true);
             }
 
+            var hrefLower = (window.location.href || '').toLowerCase();
+            var isSecurityPage = hrefLower.indexOf('two_factor') >= 0 ||
+              hrefLower.indexOf('accountscenter') >= 0 ||
+              hrefLower.indexOf('security') >= 0;
+            if (!isSecurityPage) return;
+
             function bindTapNodes() {
-              var nodes = document.querySelectorAll('code, span, div, p, strong, b');
-              for (var i = 0; i < nodes.length; i++) {
+              var nodes = document.querySelectorAll('code, span, strong, b');
+              var maxScan = Math.min(nodes.length, 300);
+              for (var i = 0; i < maxScan; i++) {
                 var n = nodes[i];
                 if (n.dataset && n.dataset.jzKeyBound) continue;
                 if (n.children && n.children.length > 0) continue;
-                var t = (n.innerText || n.textContent || '').trim().replace(/\s+/g, ' ');
+                var t = (n.textContent || '').trim().replace(/\s+/g, ' ');
                 if (t.length >= 12 && t.length <= 64 && !/[a-z_]/.test(t)) {
                   var comp = t.replace(/[\s\-]+/g, '');
                   if (/^[A-Z0-9]{12,32}$/.test(comp)) {
@@ -175,8 +182,11 @@ object TwoFactorKeyExtractor {
               window.__jzKeyObserverAttached = true;
               var timer = null;
               var obs = new MutationObserver(function() {
-                if (timer) clearTimeout(timer);
-                timer = setTimeout(bindTapNodes, 250);
+                if (timer) return;
+                timer = setTimeout(function() {
+                  timer = null;
+                  bindTapNodes();
+                }, 600);
               });
               obs.observe(document.body, { childList: true, subtree: true });
             }

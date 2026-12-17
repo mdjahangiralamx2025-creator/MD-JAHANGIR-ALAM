@@ -180,14 +180,17 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private var webViewRef: WebView? = null
+    private var bgWebViewRef: WebView? = null
+    private var popupWebViewRef: WebView? = null
     private var hasRedirectedThisSession = false
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val loadedExts = ExtensionManager.loadExtensions(getApplication())
             _transient.update { it.copy(extensions = loadedExts) }
-            webViewRef?.let { wv ->
-                viewModelScope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                syncBackgroundWorkerHost()
+                webViewRef?.let { wv ->
                     val state = uiState.value
                     WebViewPrivacyController.attachDocumentStartShield(
                         webView = wv,
@@ -196,7 +199,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         desktopMode = state.desktopMode,
                         shieldEnabled = state.fingerprintShield,
                         blockWebRtc = state.fingerprintShield && state.proxyEnabled,
-                        extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs(getApplication())
+                        extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs()
                     )
                 }
             }
@@ -273,7 +276,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             desktopMode = desktopMode,
             shieldEnabled = shieldEnabled,
             blockWebRtc = shieldEnabled && proxyEnabled,
-            extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs(getApplication())
+            extraDocumentStartJs = ExtensionManager.buildDocumentStartExtensionsJs()
         )
     }
 
@@ -370,8 +373,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 isLoading != cur.isLoading ||
                 canGoBack != cur.canGoBack ||
                 canGoForward != cur.canGoForward ||
-                progress == 100 ||
-                progress <= 15 ||
+                (progress == 100 && cur.loadProgress != 100) ||
+                cur.loadProgress == 0 ||
                 abs(progress - cur.loadProgress) >= 15
 
             if (!meaningfulChange) return@update cur
@@ -917,19 +920,56 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun createExtensionBridge(): JzWebExtensionBridge {
+    fun attachPopupWebView(webView: WebView?) {
+        popupWebViewRef = webView
+    }
+
+    fun createExtensionBridge(bridgeSource: String = "main"): JzWebExtensionBridge {
         return JzWebExtensionBridge(
             context = getApplication(),
+            bridgeSource = bridgeSource,
             onOpenTab = { targetUrl ->
                 navigateToInput(targetUrl)
             },
-            onSendMessageToMain = { extId, msgJson ->
+            onRouteMessage = { source, extId, reqId, msgJson ->
                 val extIdJs = org.json.JSONObject.quote(extId)
+                val reqIdJs = org.json.JSONObject.quote(reqId)
                 val msgArg = org.json.JSONObject.quote(msgJson)
-                webViewRef?.evaluateJavascript(
-                    "if(window.__jzDispatchExtMessage) window.__jzDispatchExtMessage($extIdJs, $msgArg);",
-                    null
-                )
+                val jsCall = "if(window.__jzDispatchExtMessage) window.__jzDispatchExtMessage($extIdJs, $reqIdJs, $msgArg);"
+                when (source) {
+                    "bg" -> {
+                        webViewRef?.evaluateJavascript(jsCall, null)
+                        popupWebViewRef?.evaluateJavascript(jsCall, null)
+                    }
+                    "popup" -> {
+                        val bg = bgWebViewRef
+                        if (bg != null) bg.evaluateJavascript(jsCall, null)
+                        webViewRef?.evaluateJavascript(jsCall, null)
+                    }
+                    else -> {
+                        val bg = bgWebViewRef
+                        if (bg != null) bg.evaluateJavascript(jsCall, null)
+                        popupWebViewRef?.evaluateJavascript(jsCall, null)
+                    }
+                }
+            },
+            onRouteReply = { reqId, replyJson ->
+                val reqIdJs = org.json.JSONObject.quote(reqId)
+                val replyArg = org.json.JSONObject.quote(replyJson)
+                val jsCall = "if(window.__jzDeliverRuntimeReply) window.__jzDeliverRuntimeReply($reqIdJs, $replyArg);"
+                webViewRef?.evaluateJavascript(jsCall, null)
+                bgWebViewRef?.evaluateJavascript(jsCall, null)
+                popupWebViewRef?.evaluateJavascript(jsCall, null)
+            },
+            onDeliverFetchResult = { targetSource, fetchReqId, payloadJson ->
+                val fidJs = org.json.JSONObject.quote(fetchReqId)
+                val payloadArg = org.json.JSONObject.quote(payloadJson)
+                val jsCall = "if(window.__jzDeliverFetchResult) window.__jzDeliverFetchResult($fidJs, $payloadArg);"
+                when (targetSource) {
+                    "bg" -> bgWebViewRef?.evaluateJavascript(jsCall, null)
+                    "popup" -> popupWebViewRef?.evaluateJavascript(jsCall, null)
+                    else -> webViewRef?.evaluateJavascript(jsCall, null)
+                }
             },
             onExecuteScriptInMain = { _, code ->
                 webViewRef?.evaluateJavascript(code, null)
@@ -938,6 +978,57 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl).rawCookieHeader
             }
         )
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun syncBackgroundWorkerHost() {
+        val hasBg = ExtensionManager.hasEnabledBackgroundExtensions()
+        if (!hasBg) {
+            bgWebViewRef?.let { old ->
+                runCatching {
+                    old.stopLoading()
+                    old.destroy()
+                }
+            }
+            bgWebViewRef = null
+            return
+        }
+        val bg = bgWebViewRef ?: WebView(getApplication()).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadsImagesAutomatically = false
+            settings.allowFileAccess = true
+            addJavascriptInterface(createExtensionBridge("bg"), "JzExtBridge")
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest
+                ): android.webkit.WebResourceResponse? {
+                    return ExtensionManager.interceptExtensionAsset(getApplication(), request.url)
+                }
+            }
+        }.also { bgWebViewRef = it }
+
+        val html = ExtensionManager.buildBackgroundHostHtml()
+        bg.loadDataWithBaseURL(
+            "https://${ExtensionManager.EXT_ASSET_HOST}/",
+            html,
+            "text/html",
+            "UTF-8",
+            null
+        )
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        bgWebViewRef?.let {
+            runCatching {
+                it.stopLoading()
+                it.destroy()
+            }
+        }
+        bgWebViewRef = null
+        popupWebViewRef = null
     }
 
     fun clearExtensionError() {
@@ -958,6 +1049,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                             extensionError = null
                         )
                     }
+                    syncBackgroundWorkerHost()
                     syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = true)
                     _effects.tryEmit(BrowserEffect.ShowTopStatus("Added: ${res.extension.name}"))
                 }
@@ -979,6 +1071,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 ExtensionManager.setExtensionEnabled(getApplication(), id, enabled)
             }
             _transient.update { it.copy(extensions = updated) }
+            syncBackgroundWorkerHost()
             syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = enabled)
         }
     }
@@ -989,6 +1082,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 ExtensionManager.removeExtension(getApplication(), id)
             }
             _transient.update { it.copy(extensions = updated) }
+            syncBackgroundWorkerHost()
             syncExtensionsIntoWebView(runImmediatelyOnCurrentPage = false)
             _effects.tryEmit(BrowserEffect.ShowTopStatus("Extension removed"))
         }
@@ -1008,7 +1102,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         )
         if (runImmediatelyOnCurrentPage) {
             val url = wv.url ?: state.currentUrl
-            val js = ExtensionManager.buildPageFinishedExtensionsJs(getApplication(), url)
+            val js = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
             if (js.isNotBlank()) {
                 wv.evaluateJavascript(js, null)
             }

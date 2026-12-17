@@ -11,6 +11,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -19,13 +20,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -329,17 +325,6 @@ fun MainBrowserScreen(
                     Spacer(Modifier.statusBarsPadding())
                 }
 
-                if (uiState.isLoading) {
-                    LinearProgressIndicator(
-                        progress = { (uiState.loadProgress / 100f).coerceIn(0.05f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = CyanPrimary,
-                        trackColor = SurfaceCard
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -361,11 +346,18 @@ fun MainBrowserScreen(
                                         "JzClipboardBridge"
                                     )
                                     addJavascriptInterface(
-                                        viewModel.createExtensionBridge(),
+                                        viewModel.createExtensionBridge("main"),
                                         "JzExtBridge"
                                     )
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
+                                        override fun shouldInterceptRequest(
+                                            view: WebView,
+                                            request: WebResourceRequest
+                                        ): WebResourceResponse? {
+                                            return ExtensionManager.interceptExtensionAsset(ctx, request.url)
+                                        }
+
                                         override fun onPageStarted(
                                             view: WebView,
                                             url: String?,
@@ -409,7 +401,7 @@ fun MainBrowserScreen(
                                                     null
                                                 )
                                             }
-                                            val extJs = ExtensionManager.buildPageFinishedExtensionsJs(view.context, url)
+                                            val extJs = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
                                             if (extJs.isNotEmpty()) {
                                                 view.evaluateJavascript(extJs, null)
                                             }
@@ -430,13 +422,14 @@ fun MainBrowserScreen(
                                             isReload: Boolean
                                         ) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
-                                            if (url?.contains("instagram.com", ignoreCase = true) == true) {
+                                            val lowerUrl = url.orEmpty().lowercase()
+                                            if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
                                                     TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
                                                     null
                                                 )
                                             }
-                                            val extJs = ExtensionManager.buildPageFinishedExtensionsJs(view.context, url)
+                                            val extJs = ExtensionManager.buildTopFrameSpaExtensionsJs(url)
                                             if (extJs.isNotEmpty()) {
                                                 view.evaluateJavascript(extJs, null)
                                             }
@@ -540,6 +533,18 @@ fun MainBrowserScreen(
                                 view.stopLoading()
                                 view.destroy()
                             }
+                        )
+                    }
+
+                    if (uiState.isLoading) {
+                        LinearProgressIndicator(
+                            progress = { (uiState.loadProgress / 100f).coerceIn(0.05f, 1f) },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = CyanPrimary,
+                            trackColor = Color.Transparent
                         )
                     }
 
@@ -761,8 +766,12 @@ fun MainBrowserScreen(
     activePopupExtension?.let { ext ->
         ExtensionPopupDialog(
             extension = ext,
-            createBridge = viewModel::createExtensionBridge,
-            onDismiss = { activePopupExtension = null }
+            createBridge = { viewModel.createExtensionBridge("popup") },
+            onAttachPopupWebView = viewModel::attachPopupWebView,
+            onDismiss = {
+                viewModel.attachPopupWebView(null)
+                activePopupExtension = null
+            }
         )
     }
 }
@@ -794,21 +803,6 @@ private fun TopBrowserDock(
     var controlsExpanded by remember { mutableStateOf(true) }
     val activeBrowserBrand = remember(uiState.selectedBrowserId) {
         DeviceProfileCatalog.findBrowser(uiState.selectedBrowserId)
-    }
-
-    val pulseAlpha = if (uiState.proxyEnabled) {
-        val pulseTransition = rememberInfiniteTransition(label = "proxy_pulse")
-        pulseTransition.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pulse_alpha"
-        ).value
-    } else {
-        1.0f
     }
 
     Surface(
@@ -923,7 +917,7 @@ private fun TopBrowserDock(
                                 .size(6.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (uiState.proxyEnabled) EmeraldLive.copy(alpha = pulseAlpha)
+                                    if (uiState.proxyEnabled) EmeraldLive
                                     else TextMuted
                                 )
                         )

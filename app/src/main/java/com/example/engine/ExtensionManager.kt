@@ -5,19 +5,31 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceResponse
 import com.example.model.ExtensionContentRule
 import com.example.model.ExtensionImportResult
 import com.example.model.InstalledExtension
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 data class LoadedExtensionBundle(
@@ -25,26 +37,33 @@ data class LoadedExtensionBundle(
     val rules: List<ExtensionContentRule>,
     val jsTexts: Map<String, String>,
     val cssTexts: Map<String, String>,
-    val localeMessages: Map<String, String>
+    val manifestJson: String,
+    val localeJson: String,
+    val backgroundCode: String
 )
 
 class JzWebExtensionBridge(
     private val context: Context,
+    private val bridgeSource: String, // "main" | "bg" | "popup"
     private val onOpenTab: (String) -> Unit,
-    private val onSendMessageToMain: (extId: String, messageJson: String) -> Unit,
+    private val onRouteMessage: (source: String, extId: String, reqId: String, msgJson: String) -> Unit,
+    private val onRouteReply: (reqId: String, replyJson: String) -> Unit,
+    private val onDeliverFetchResult: (targetSource: String, fetchReqId: String, payloadJson: String) -> Unit,
     private val onExecuteScriptInMain: (extId: String, code: String) -> Unit,
     private val onReadCookiesHeader: () -> String
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private fun prefsFor(extId: String) =
-        context.getSharedPreferences("jz_ext_store_${extId.replace(Regex("[^A-Za-z0-9_-]"), "_")}", Context.MODE_PRIVATE)
+        context.getSharedPreferences(
+            "jz_ext_store_${extId.replace(Regex("[^A-Za-z0-9_-]"), "_")}",
+            Context.MODE_PRIVATE
+        )
 
     @JavascriptInterface
     fun getStorage(extId: String?, keysJson: String?): String {
         val safeId = extId?.takeIf { it.isNotBlank() } ?: return "{}"
-        val prefs = prefsFor(safeId)
-        val allEntries = prefs.all
+        val allEntries = prefsFor(safeId).all
         val result = JSONObject()
         if (keysJson.isNullOrBlank() || keysJson == "null" || keysJson == "undefined") {
             allEntries.forEach { (k, v) -> result.put(k, JSONObject.wrap(v)) }
@@ -142,10 +161,29 @@ class JzWebExtensionBridge(
     }
 
     @JavascriptInterface
-    fun sendMessageToTab(extId: String?, messageJson: String?) {
+    fun sendRuntimeMessage(extId: String?, reqId: String?, msgJson: String?) {
         val safeId = extId?.takeIf { it.isNotBlank() } ?: return
-        val msg = messageJson ?: "{}"
-        mainHandler.post { onSendMessageToMain(safeId, msg) }
+        val safeReq = reqId?.takeIf { it.isNotBlank() } ?: return
+        val safeMsg = msgJson ?: "{}"
+        mainHandler.post {
+            onRouteMessage(bridgeSource, safeId, safeReq, safeMsg)
+        }
+    }
+
+    @JavascriptInterface
+    fun sendRuntimeReply(reqId: String?, replyJson: String?) {
+        val safeReq = reqId?.takeIf { it.isNotBlank() } ?: return
+        val safeReply = replyJson ?: "null"
+        mainHandler.post {
+            onRouteReply(safeReq, safeReply)
+        }
+    }
+
+    @JavascriptInterface
+    fun readExtFile(extId: String?, relativePath: String?): String {
+        val safeId = extId?.takeIf { it.isNotBlank() } ?: return ""
+        val rel = relativePath?.trim()?.trimStart('/')?.takeIf { it.isNotBlank() } ?: return ""
+        return ExtensionManager.readExtensionFileText(context, safeId, rel).orEmpty()
     }
 
     @JavascriptInterface
@@ -159,14 +197,81 @@ class JzWebExtensionBridge(
     fun executeFileInTab(extId: String?, relativePath: String?) {
         val safeId = extId?.takeIf { it.isNotBlank() } ?: return
         val rel = relativePath?.trim()?.trimStart('/')?.takeIf { it.isNotBlank() } ?: return
-        val code = ExtensionManager.readExtensionFileText(context, safeId, rel) ?: return
-        val wrapped = ExtensionManager.wrapScriptForExtension(
-            extId = safeId,
-            manifestJson = ExtensionManager.readExtensionFileText(context, safeId, "manifest.json") ?: "{}",
-            localeJson = "{}",
-            rawJs = code
-        )
+        val wrapped = ExtensionManager.wrapScriptFileForExtension(context, safeId, rel) ?: return
         mainHandler.post { onExecuteScriptInMain(safeId, wrapped) }
+    }
+
+    @JavascriptInterface
+    fun extFetchAsync(fetchReqId: String?, url: String?, optionsJson: String?) {
+        val safeReq = fetchReqId?.takeIf { it.isNotBlank() } ?: return
+        val cleanUrl = url?.trim().orEmpty()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            val err = JSONObject().apply {
+                put("ok", false)
+                put("status", 0)
+                put("error", "Invalid URL")
+            }.toString()
+            mainHandler.post { onDeliverFetchResult(bridgeSource, safeReq, err) }
+            return
+        }
+
+        val opts = runCatching {
+            if (optionsJson.isNullOrBlank()) JSONObject() else JSONObject(optionsJson)
+        }.getOrDefault(JSONObject())
+        val method = opts.optString("method", "GET").uppercase()
+        val headersObj = opts.optJSONObject("headers")
+        val bodyStr = if (opts.has("body") && !opts.isNull("body")) opts.optString("body") else null
+        val contentType = headersObj?.optString("Content-Type")
+            ?: headersObj?.optString("content-type")
+            ?: "application/json; charset=utf-8"
+
+        val reqBuilder = Request.Builder().url(cleanUrl)
+        if (headersObj != null) {
+            val keys = headersObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = headersObj.optString(k)
+                if (v.isNotEmpty()) reqBuilder.header(k, v)
+            }
+        }
+        val reqBody = when (method) {
+            "GET", "HEAD" -> null
+            else -> (bodyStr ?: "").toRequestBody(contentType.toMediaTypeOrNull())
+        }
+        reqBuilder.method(method, reqBody)
+
+        ExtensionManager.extHttpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                val err = JSONObject().apply {
+                    put("ok", false)
+                    put("status", 0)
+                    put("error", e.message ?: "Network error")
+                }.toString()
+                mainHandler.post { onDeliverFetchResult(bridgeSource, safeReq, err) }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    val bytes = runCatching { res.body?.bytes() ?: ByteArray(0) }.getOrDefault(ByteArray(0))
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val mime = res.header("Content-Type") ?: "application/octet-stream"
+                    val outHeaders = JSONObject()
+                    for (i in 0 until res.headers.size) {
+                        outHeaders.put(res.headers.name(i).lowercase(), res.headers.value(i))
+                    }
+                    val payload = JSONObject().apply {
+                        put("ok", res.isSuccessful)
+                        put("status", res.code)
+                        put("statusText", res.message)
+                        put("url", res.request.url.toString())
+                        put("contentType", mime)
+                        put("headers", outHeaders)
+                        put("bodyBase64", b64)
+                    }.toString()
+                    mainHandler.post { onDeliverFetchResult(bridgeSource, safeReq, payload) }
+                }
+            }
+        })
     }
 
     @JavascriptInterface
@@ -177,10 +282,24 @@ object ExtensionManager {
 
     private const val EXT_ROOT_DIR = "extensions"
     private const val INDEX_FILE = "index.json"
-    private const val MAX_UNCOMPRESSED_BYTES = 35L * 1024L * 1024L // 35 MB safety cap
+    private const val MAX_UNCOMPRESSED_BYTES = 45L * 1024L * 1024L
+    const val EXT_ASSET_HOST = "appassets.androidplatform.net"
+    const val EXT_ASSET_PREFIX = "/__jz_ext__/"
+
+    val extHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     @Volatile
     private var loadedCache: List<LoadedExtensionBundle> = emptyList()
+
+    @Volatile
+    private var cacheInitialized: Boolean = false
 
     private fun rootDir(context: Context): File =
         File(context.filesDir, EXT_ROOT_DIR).apply { mkdirs() }
@@ -244,7 +363,7 @@ object ExtensionManager {
                                     if (read <= 0) break
                                     totalBytes += read
                                     if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
-                                        throw IllegalStateException("ZIP extension exceeds 35 MB limit")
+                                        throw IllegalStateException("ZIP extension exceeds 45 MB limit")
                                     }
                                     out.write(buffer, 0, read)
                                 }
@@ -295,6 +414,7 @@ object ExtensionManager {
                             put("js", JSONArray(jsFiles))
                             put("css", JSONArray(cssFiles))
                             put("run_at", "document_idle")
+                            put("all_frames", true)
                         })
                     })
                 }.also { generated ->
@@ -325,10 +445,7 @@ object ExtensionManager {
                 ?: parsedManifest.optJSONObject("browser_action")?.optString("default_popup")?.takeIf { it.isNotBlank() }
                 ?: parsedManifest.optJSONObject("page_action")?.optString("default_popup")?.takeIf { it.isNotBlank() }
 
-            val bgObj = parsedManifest.optJSONObject("background")
-            val bgScript = bgObj?.optString("service_worker")?.takeIf { it.isNotBlank() }
-                ?: bgObj?.optJSONArray("scripts")?.optString(0)?.takeIf { it.isNotBlank() }
-
+            val bgScripts = parseBackgroundScripts(parsedManifest)
             val rules = parseContentRules(parsedManifest)
             val matchesSummary = rules.flatMap { it.matches }.distinct().take(4)
 
@@ -341,7 +458,8 @@ object ExtensionManager {
                 manifestVersion = manifestVersion,
                 folderName = extId,
                 popupPath = popupPath?.trimStart('/'),
-                backgroundScriptPath = bgScript?.trimStart('/'),
+                backgroundScriptPath = bgScripts.firstOrNull(),
+                backgroundScripts = bgScripts,
                 contentScriptsCount = rules.sumOf { it.jsFiles.size + it.cssFiles.size },
                 matchesSummary = matchesSummary
             )
@@ -374,8 +492,10 @@ object ExtensionManager {
         if (target != null) {
             File(rootDir(context), target.folderName).deleteRecursively()
         }
-        context.getSharedPreferences("jz_ext_store_${id.replace(Regex("[^A-Za-z0-9_-]"), "_")}", Context.MODE_PRIVATE)
-            .edit().clear().apply()
+        context.getSharedPreferences(
+            "jz_ext_store_${id.replace(Regex("[^A-Za-z0-9_-]"), "_")}",
+            Context.MODE_PRIVATE
+        ).edit().clear().apply()
         refreshCache(context, updated)
         return updated
     }
@@ -392,123 +512,223 @@ object ExtensionManager {
     fun getExtensionDirectory(context: Context, folderName: String): File =
         File(rootDir(context), folderName)
 
-    fun buildPopupPolyfillJs(context: Context, ext: InstalledExtension): String {
-        val manifestText = readExtensionFileText(context, ext.folderName, "manifest.json") ?: "{}"
-        val extDir = getExtensionDirectory(context, ext.folderName)
-        val manifestObj = runCatching { JSONObject(manifestText) }.getOrNull()
-        val locales = loadLocaleMessages(extDir, manifestObj?.optString("default_locale", "en") ?: "en")
-        return buildChromeApiPolyfillJs(ext.id, manifestText, JSONObject(locales).toString())
+    /**
+     * Serves chrome.runtime.getURL(...) assets (https://appassets.androidplatform.net/__jz_ext__/<extId>/<path>)
+     */
+    fun interceptExtensionAsset(context: Context, uri: Uri?): WebResourceResponse? {
+        if (uri == null || uri.host != EXT_ASSET_HOST) return null
+        val path = uri.path ?: return null
+        if (!path.startsWith(EXT_ASSET_PREFIX)) return null
+        val rest = path.removePrefix(EXT_ASSET_PREFIX)
+        val slash = rest.indexOf('/')
+        if (slash <= 0) return null
+        val extId = rest.substring(0, slash)
+        val relPath = rest.substring(slash + 1).trimStart('/')
+        if (relPath.isEmpty()) return null
+
+        val extDir = File(rootDir(context), extId)
+        val target = File(extDir, relPath)
+        val canonicalRoot = extDir.canonicalPath + File.separator
+        if (!target.canonicalPath.startsWith(canonicalRoot) || !target.isFile) return null
+
+        val ext = target.extension.lowercase()
+        val mime = when (ext) {
+            "js", "mjs" -> "application/javascript"
+            "css" -> "text/css"
+            "html", "htm" -> "text/html"
+            "json" -> "application/json"
+            "wasm" -> "application/wasm"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+        val headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers" to "*"
+        )
+        return runCatching {
+            WebResourceResponse(mime, "UTF-8", 200, "OK", headers, target.inputStream().buffered())
+        }.getOrNull()
     }
 
-    fun getPopupBundle(context: Context, ext: InstalledExtension): Pair<String, String>? {
-        val popupRel = ext.popupPath?.takeIf { it.isNotBlank() } ?: return null
-        val extDir = File(rootDir(context), ext.folderName)
-        val popupFile = File(extDir, popupRel)
-        if (!popupFile.exists()) return null
-        val rawHtml = runCatching { popupFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
-        val polyfill = buildPopupPolyfillJs(context, ext)
-        val headMatch = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(rawHtml)
-        val injectedHtml = if (headMatch != null) {
-            rawHtml.replaceRange(headMatch.range, "${headMatch.value}<script>$polyfill</script>")
-        } else {
-            "<head><script>$polyfill</script></head>$rawHtml"
+    fun buildPopupPolyfillJs(context: Context, ext: InstalledExtension): String {
+        val bundle = loadedCache.firstOrNull { it.meta.id == ext.id }
+        val manifestJson = bundle?.manifestJson ?: (readExtensionFileText(context, ext.folderName, "manifest.json") ?: "{}")
+        val localeJson = bundle?.localeJson ?: "{}"
+        return buildChromeApiPolyfillJs(ext.id, manifestJson, localeJson, isBackground = false)
+    }
+
+    fun hasEnabledBackgroundExtensions(): Boolean =
+        loadedCache.any { it.meta.enabled && it.backgroundCode.isNotBlank() }
+
+    fun buildBackgroundHostHtml(): String {
+        val bundles = loadedCache.filter { it.meta.enabled && it.backgroundCode.isNotBlank() }
+        if (bundles.isEmpty()) return "<!DOCTYPE html><html><head></head><body></body></html>"
+        val scriptsHtml = bundles.joinToString("\n") { bundle ->
+            val wrapped = wrapScriptForExtension(
+                extId = bundle.meta.id,
+                manifestJson = bundle.manifestJson,
+                localeJson = bundle.localeJson,
+                rawJs = bundle.backgroundCode,
+                isBackground = true
+            )
+            val safeQuoted = JSONObject.quote(wrapped).replace("</", "<\\/")
+            "<script>(0,eval)($safeQuoted);</script>"
         }
-        val baseUrl = "https://appassets.androidplatform.net/ext/${popupRel.trimStart('/')}"
-        return baseUrl to injectedHtml
+        return "<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>$scriptsHtml</body></html>"
+    }
+
+    fun wrapScriptFileForExtension(context: Context, extId: String, relativePath: String): String? {
+        val raw = readExtensionFileText(context, extId, relativePath) ?: return null
+        val bundle = loadedCache.firstOrNull { it.meta.id == extId }
+        val manifestJson = bundle?.manifestJson ?: (readExtensionFileText(context, extId, "manifest.json") ?: "{}")
+        val localeJson = bundle?.localeJson ?: "{}"
+        return wrapScriptForExtension(extId, manifestJson, localeJson, raw, isBackground = false)
     }
 
     /**
-     * Builds a combined document_start script that checks window.location.href inside JS before running each matching rule.
+     * Generates a single document_start script registered via addDocumentStartJavaScript(setOf("*")).
+     * Runs in BOTH the top frame AND every cross-origin iframe (including reCAPTCHA anchor/bframe!).
+     * Zero disk reads: uses strictly in-memory loadedCache.
      */
-    fun buildDocumentStartExtensionsJs(context: Context): String {
-        val bundles = getCache(context).filter { it.meta.enabled }
+    fun buildDocumentStartExtensionsJs(): String {
+        val bundles = loadedCache.filter { it.meta.enabled }
         if (bundles.isEmpty()) return ""
         val sb = StringBuilder()
         bundles.forEach { bundle ->
-            val startRules = bundle.rules.filter { it.runAt == "document_start" }
-            if (startRules.isNotEmpty()) {
-                val manifestText = readExtensionFileText(context, bundle.meta.folderName, "manifest.json") ?: "{}"
-                val localeJson = JSONObject(bundle.localeMessages).toString()
-                startRules.forEach { rule ->
-                    val jsBody = rule.jsFiles.mapNotNull { bundle.jsTexts[it] }.joinToString("\n")
-                    if (jsBody.isNotBlank()) {
-                        val matchArr = JSONArray(rule.matches).toString()
-                        val excludeArr = JSONArray(rule.excludeMatches).toString()
-                        val wrapped = wrapScriptForExtension(bundle.meta.id, manifestText, localeJson, jsBody)
-                        sb.append(
-                            """
-                            (function(){
-                              try {
-                                if (!${buildJsUrlMatcherExpr(matchArr, excludeArr)}) return;
-                                $wrapped
-                              } catch(e) {}
-                            })();
-                            """.trimIndent()
-                        ).append('\n')
-                    }
-                }
+            bundle.rules.forEachIndexed { idx, rule ->
+                val jsBody = rule.jsFiles.mapNotNull { bundle.jsTexts[it] }.joinToString(";\n")
+                val cssBody = rule.cssFiles.mapNotNull { bundle.cssTexts[it] }.joinToString("\n")
+                if (jsBody.isBlank() && cssBody.isBlank()) return@forEachIndexed
+
+                val matchArr = JSONArray(rule.matches).toString()
+                val excludeArr = JSONArray(rule.excludeMatches).toString()
+                val allFramesJs = if (rule.allFrames) "true" else "false"
+                val runAtJs = JSONObject.quote(rule.runAt)
+                val styleIdJs = JSONObject.quote("jz_ext_css_${bundle.meta.id}_$idx")
+                val cssQuoted = JSONObject.quote(cssBody)
+                val runFlagJs = JSONObject.quote("__jz_ext_frame_${bundle.meta.id}_$idx")
+                val spaFlagJs = JSONObject.quote("__jz_ext_spa_${bundle.meta.id}_$idx")
+                val wrappedJs = if (jsBody.isNotBlank()) {
+                    wrapScriptForExtension(
+                        extId = bundle.meta.id,
+                        manifestJson = bundle.manifestJson,
+                        localeJson = bundle.localeJson,
+                        rawJs = jsBody,
+                        isBackground = false
+                    )
+                } else ""
+
+                sb.append(
+                    """
+                    (function(){
+                      try {
+                        var isTop = (window.top === window.self);
+                        if (!$allFramesJs && !isTop) return;
+                        if (!${buildJsUrlMatcherExpr(matchArr, excludeArr)}) return;
+                        if (window[$runFlagJs]) return;
+                        window[$runFlagJs] = true;
+                        if (isTop) window[$spaFlagJs] = window.location.href;
+                        var injectCss = function() {
+                          var c = $cssQuoted;
+                          if (!c) return;
+                          try {
+                            if (!document.getElementById($styleIdJs)) {
+                              var st = document.createElement('style');
+                              st.id = $styleIdJs;
+                              st.textContent = c;
+                              (document.head || document.documentElement).appendChild(st);
+                            }
+                          } catch(e) {}
+                        };
+                        var runUserScript = function() {
+                          injectCss();
+                          $wrappedJs
+                        };
+                        var phase = $runAtJs;
+                        if (phase === 'document_start') {
+                          runUserScript();
+                        } else if (phase === 'document_end') {
+                          if (document.readyState !== 'loading') {
+                            runUserScript();
+                          } else {
+                            document.addEventListener('DOMContentLoaded', runUserScript, { once: true });
+                          }
+                        } else {
+                          if (document.readyState === 'complete') {
+                            setTimeout(runUserScript, 25);
+                          } else {
+                            var done = false;
+                            var fire = function() {
+                              if (done) return;
+                              done = true;
+                              setTimeout(runUserScript, 25);
+                            };
+                            document.addEventListener('DOMContentLoaded', function() { setTimeout(fire, 120); }, { once: true });
+                            window.addEventListener('load', fire, { once: true });
+                          }
+                        }
+                      } catch(e) {}
+                    })();
+                    """.trimIndent()
+                ).append('\n')
             }
         }
         return sb.toString()
     }
 
     /**
-     * Builds CSS + JS script payload to run on onPageFinished / doUpdateVisitedHistory for matching URL.
+     * Fallback / SPA re-evaluation for top-frame URL transitions or freshly enabled extensions.
+     * Uses only in-memory cache (0 disk I/O).
      */
-    fun buildPageFinishedExtensionsJs(context: Context, url: String?): String {
-        if (url.isNullOrBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-            return ""
-        }
-        val bundles = getCache(context).filter { it.meta.enabled }
+    fun buildTopFrameSpaExtensionsJs(url: String?): String {
+        if (!cacheInitialized || url.isNullOrBlank()) return ""
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return ""
+        val bundles = loadedCache.filter { it.meta.enabled }
         if (bundles.isEmpty()) return ""
         val sb = StringBuilder()
         bundles.forEach { bundle ->
-            val matchingRules = bundle.rules.filter { rule ->
-                ruleMatchesUrl(rule, url)
-            }
-            if (matchingRules.isNotEmpty()) {
-                val manifestText = readExtensionFileText(context, bundle.meta.folderName, "manifest.json") ?: "{}"
-                val localeJson = JSONObject(bundle.localeMessages).toString()
-                matchingRules.forEachIndexed { idx, rule ->
-                    val cssCombined = rule.cssFiles.mapNotNull { bundle.cssTexts[it] }.joinToString("\n")
-                    if (cssCombined.isNotBlank()) {
-                        val cssJs = JSONObject.quote(cssCombined)
-                        val styleIdJs = JSONObject.quote("jz_ext_css_${bundle.meta.id}_$idx")
-                        sb.append(
-                            """
-                            (function(){
-                              try {
-                                if (!document.getElementById($styleIdJs)) {
-                                  var st = document.createElement('style');
-                                  st.id = $styleIdJs;
-                                  st.textContent = $cssJs;
-                                  (document.head || document.documentElement).appendChild(st);
-                                }
-                              } catch(e) {}
-                            })();
-                            """.trimIndent()
-                        ).append('\n')
-                    }
+            bundle.rules.forEachIndexed { idx, rule ->
+                if (!ruleMatchesUrl(rule, url)) return@forEachIndexed
+                val cssBody = rule.cssFiles.mapNotNull { bundle.cssTexts[it] }.joinToString("\n")
+                val jsBody = rule.jsFiles.mapNotNull { bundle.jsTexts[it] }.joinToString(";\n")
+                if (cssBody.isBlank() && jsBody.isBlank()) return@forEachIndexed
 
-                    if (rule.runAt != "document_start") {
-                        val jsBody = rule.jsFiles.mapNotNull { bundle.jsTexts[it] }.joinToString("\n")
-                        if (jsBody.isNotBlank()) {
-                            val runFlag = JSONObject.quote("__jz_ext_ran_${bundle.meta.id}_$idx")
-                            val wrapped = wrapScriptForExtension(bundle.meta.id, manifestText, localeJson, jsBody)
-                            sb.append(
-                                """
-                                (function(){
-                                  try {
-                                    if (window[$runFlag] === window.location.href) return;
-                                    window[$runFlag] = window.location.href;
-                                    $wrapped
-                                  } catch(e) {}
-                                })();
-                                """.trimIndent()
-                            ).append('\n')
+                val styleIdJs = JSONObject.quote("jz_ext_css_${bundle.meta.id}_$idx")
+                val cssQuoted = JSONObject.quote(cssBody)
+                val spaFlagJs = JSONObject.quote("__jz_ext_spa_${bundle.meta.id}_$idx")
+                val wrapped = if (jsBody.isNotBlank()) {
+                    wrapScriptForExtension(
+                        extId = bundle.meta.id,
+                        manifestJson = bundle.manifestJson,
+                        localeJson = bundle.localeJson,
+                        rawJs = jsBody,
+                        isBackground = false
+                    )
+                } else ""
+
+                sb.append(
+                    """
+                    (function(){
+                      try {
+                        if (window[$spaFlagJs] === window.location.href) return;
+                        window[$spaFlagJs] = window.location.href;
+                        var c = $cssQuoted;
+                        if (c && !document.getElementById($styleIdJs)) {
+                          var st = document.createElement('style');
+                          st.id = $styleIdJs;
+                          st.textContent = c;
+                          (document.head || document.documentElement).appendChild(st);
                         }
-                    }
-                }
+                        $wrapped
+                      } catch(e) {}
+                    })();
+                    """.trimIndent()
+                ).append('\n')
             }
         }
         return sb.toString()
@@ -518,13 +738,15 @@ object ExtensionManager {
         extId: String,
         manifestJson: String,
         localeJson: String,
-        rawJs: String
+        rawJs: String,
+        isBackground: Boolean = false
     ): String {
-        val polyfill = buildChromeApiPolyfillJs(extId, manifestJson, localeJson)
+        val polyfill = buildChromeApiPolyfillJs(extId, manifestJson, localeJson, isBackground)
         return """
             (function() {
               try {
                 $polyfill
+                const fetch = __jzExtFetch;
                 $rawJs
               } catch (err) {
                 try { console.error('[JZ Ext $extId]', err); } catch (e) {}
@@ -533,25 +755,153 @@ object ExtensionManager {
         """.trimIndent()
     }
 
-    private fun buildChromeApiPolyfillJs(extId: String, manifestJson: String, localeJson: String): String {
+    private fun buildChromeApiPolyfillJs(
+        extId: String,
+        manifestJson: String,
+        localeJson: String,
+        isBackground: Boolean
+    ): String {
         val extIdJs = JSONObject.quote(extId)
         val safeManifest = runCatching { JSONObject(manifestJson).toString() }.getOrDefault("{}")
         val safeLocale = runCatching { JSONObject(localeJson).toString() }.getOrDefault("{}")
+        val assetBaseJs = JSONObject.quote("https://$EXT_ASSET_HOST$EXT_ASSET_PREFIX$extId/")
+        val bgFlag = if (isBackground) "true" else "false"
         return """
             var __jzExtId = $extIdJs;
             var __jzManifest = $safeManifest;
             var __jzLocales = $safeLocale;
+            var __jzAssetBase = $assetBaseJs;
+            var __jzIsBg = $bgFlag;
             window.__jzExtListeners = window.__jzExtListeners || {};
             window.__jzExtListeners[__jzExtId] = window.__jzExtListeners[__jzExtId] || [];
-            window.__jzDispatchExtMessage = window.__jzDispatchExtMessage || function(targetExtId, msgJson) {
+            window.__jzPendingReplies = window.__jzPendingReplies || {};
+            window.__jzPendingFetches = window.__jzPendingFetches || {};
+            window.__jzReqSeq = window.__jzReqSeq || 1;
+            window.__jzNativeFetch = window.__jzNativeFetch || window.fetch.bind(window);
+
+            window.__jzDeliverFetchResult = window.__jzDeliverFetchResult || function(fetchReqId, payloadJson) {
+              var entry = window.__jzPendingFetches && window.__jzPendingFetches[fetchReqId];
+              if (!entry) return;
+              delete window.__jzPendingFetches[fetchReqId];
+              try {
+                var p = JSON.parse(payloadJson || '{}');
+                if (p.error && !p.status) {
+                  entry.reject(new TypeError(p.error));
+                  return;
+                }
+                var binStr = p.bodyBase64 ? atob(p.bodyBase64) : '';
+                var bytes = new Uint8Array(binStr.length);
+                for (var i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                var hdrMap = p.headers || {};
+                var resp = {
+                  ok: !!p.ok,
+                  status: p.status || 0,
+                  statusText: p.statusText || '',
+                  url: p.url || '',
+                  headers: {
+                    get: function(name) { return hdrMap[String(name || '').toLowerCase()] || null; },
+                    has: function(name) { return String(name || '').toLowerCase() in hdrMap; }
+                  },
+                  arrayBuffer: function() { return Promise.resolve(bytes.buffer.slice(0)); },
+                  blob: function() { return Promise.resolve(new Blob([bytes], { type: p.contentType || 'application/octet-stream' })); },
+                  text: function() {
+                    try { return Promise.resolve(new TextDecoder('utf-8').decode(bytes)); }
+                    catch (e) { return Promise.resolve(binStr); }
+                  },
+                  json: function() {
+                    return resp.text().then(function(t) { return JSON.parse(t); });
+                  },
+                  clone: function() { return resp; }
+                };
+                entry.resolve(resp);
+              } catch (err) {
+                entry.reject(err);
+              }
+            };
+
+            window.__jzDeliverRuntimeReply = window.__jzDeliverRuntimeReply || function(reqId, replyJson) {
+              var entry = window.__jzPendingReplies && window.__jzPendingReplies[reqId];
+              if (!entry) return;
+              delete window.__jzPendingReplies[reqId];
+              var parsed;
+              try { parsed = (replyJson && replyJson !== 'undefined') ? JSON.parse(replyJson) : undefined; } catch (e) { parsed = undefined; }
+              if (typeof entry.cb === 'function') { try { entry.cb(parsed); } catch (e) {} }
+              entry.resolve(parsed);
+            };
+
+            window.__jzDispatchExtMessage = window.__jzDispatchExtMessage || function(targetExtId, reqId, msgJson) {
               try {
                 var arr = (window.__jzExtListeners && window.__jzExtListeners[targetExtId]) || [];
                 var parsed = (typeof msgJson === 'string') ? JSON.parse(msgJson) : msgJson;
+                var sender = { id: targetExtId, url: window.location.href };
+                var responded = false;
+                var sendResponse = function(reply) {
+                  if (responded) return;
+                  responded = true;
+                  if (reqId && window.JzExtBridge && window.JzExtBridge.sendRuntimeReply) {
+                    window.JzExtBridge.sendRuntimeReply(reqId, JSON.stringify(reply === undefined ? null : reply));
+                  }
+                };
+                var keepAsync = false;
                 for (var i = 0; i < arr.length; i++) {
-                  try { arr[i](parsed, { id: targetExtId }, function(){}); } catch (e) {}
+                  try {
+                    var res = arr[i](parsed, sender, sendResponse);
+                    if (res === true) keepAsync = true;
+                    else if (res && typeof res.then === 'function') {
+                      keepAsync = true;
+                      res.then(sendResponse).catch(function() { sendResponse(null); });
+                    }
+                  } catch (e) {}
+                }
+                if (!keepAsync && !responded && reqId && arr.length > 0 && window.JzExtBridge && window.JzExtBridge.sendRuntimeReply) {
+                  // Allow synchronous completion if listener didn't return true
+                  setTimeout(function() {
+                    if (!responded) sendResponse(undefined);
+                  }, 15);
                 }
               } catch (e) {}
             };
+
+            var __jzExtFetch = function(input, init) {
+              var targetUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : String(input || ''));
+              if (/^https?:\/\//i.test(targetUrl) && targetUrl.indexOf('appassets.androidplatform.net') < 0 && window.JzExtBridge && window.JzExtBridge.extFetchAsync) {
+                return new Promise(function(resolve, reject) {
+                  var fid = 'f_' + (++window.__jzReqSeq) + '_' + Date.now();
+                  window.__jzPendingFetches[fid] = { resolve: resolve, reject: reject };
+                  var opts = {};
+                  if (init) {
+                    if (init.method) opts.method = init.method;
+                    if (init.headers) {
+                      var h = {};
+                      if (init.headers.forEach) {
+                        init.headers.forEach(function(v, k) { h[k] = v; });
+                      } else {
+                        h = Object.assign({}, init.headers);
+                      }
+                      opts.headers = h;
+                    }
+                    if (init.body !== undefined && init.body !== null) {
+                      opts.body = (typeof init.body === 'string') ? init.body : String(init.body);
+                    }
+                  }
+                  window.JzExtBridge.extFetchAsync(fid, targetUrl, JSON.stringify(opts));
+                });
+              }
+              return window.__jzNativeFetch(input, init);
+            };
+
+            var importScripts = function() {
+              if (!window.JzExtBridge || !window.JzExtBridge.readExtFile) return;
+              for (var i = 0; i < arguments.length; i++) {
+                var p = String(arguments[i] || '').replace(/^\/+/, '');
+                var src = window.JzExtBridge.readExtFile(__jzExtId, p);
+                if (src) {
+                  try { (0, eval)(src); } catch (e) {}
+                }
+              }
+            };
+            if (__jzIsBg) { window.importScripts = importScripts; }
+
             var __jzStorageArea = {
               get: function(keys, cb) {
                 var keyStr = (keys === undefined || keys === null) ? '' : (typeof keys === 'string' ? keys : JSON.stringify(keys));
@@ -585,19 +935,33 @@ object ExtensionManager {
                 return Promise.resolve();
               }
             };
+
+            var __jzSendMessage = function(msg, cb) {
+              return new Promise(function(resolve) {
+                var reqId = 'm_' + (++window.__jzReqSeq) + '_' + Date.now();
+                window.__jzPendingReplies[reqId] = { resolve: resolve, cb: cb };
+                if (window.JzExtBridge && window.JzExtBridge.sendRuntimeMessage) {
+                  window.JzExtBridge.sendRuntimeMessage(__jzExtId, reqId, JSON.stringify(msg === undefined ? null : msg));
+                } else {
+                  setTimeout(function() { window.__jzDeliverRuntimeReply(reqId, 'undefined'); }, 0);
+                }
+                setTimeout(function() {
+                  if (window.__jzPendingReplies[reqId]) {
+                    window.__jzDeliverRuntimeReply(reqId, 'undefined');
+                  }
+                }, 25000);
+              });
+            };
+
             var __jzChromeShim = {
               runtime: {
                 id: __jzExtId,
                 getManifest: function() { return __jzManifest; },
-                getURL: function(p) { return String(p || ''); },
-                sendMessage: function(msg, cb) {
-                  try {
-                    if (window.JzExtBridge && window.JzExtBridge.sendMessageToTab) {
-                      window.JzExtBridge.sendMessageToTab(__jzExtId, JSON.stringify(msg || {}));
-                    }
-                  } catch (e) {}
-                  if (typeof cb === 'function') { try { cb({}); } catch (e) {} }
-                  return Promise.resolve({});
+                getURL: function(p) { return __jzAssetBase + String(p || '').replace(/^\/+/, ''); },
+                sendMessage: function(extOrMsg, msgOrCb, maybeCb) {
+                  var msg = (typeof extOrMsg === 'string') ? msgOrCb : extOrMsg;
+                  var cb = (typeof extOrMsg === 'string') ? maybeCb : msgOrCb;
+                  return __jzSendMessage(msg, cb);
                 },
                 onMessage: {
                   addListener: function(fn) {
@@ -607,9 +971,20 @@ object ExtensionManager {
                     var arr = window.__jzExtListeners[__jzExtId] || [];
                     var idx = arr.indexOf(fn);
                     if (idx >= 0) arr.splice(idx, 1);
+                  },
+                  hasListener: function(fn) {
+                    return (window.__jzExtListeners[__jzExtId] || []).indexOf(fn) >= 0;
                   }
                 },
+                onInstalled: { addListener: function() {}, removeListener: function() {} },
+                onStartup: { addListener: function() {}, removeListener: function() {} },
+                connect: function() {
+                  return { postMessage: function(){}, onMessage: { addListener: function(){}, removeListener: function(){} }, onDisconnect: { addListener: function(){} }, disconnect: function(){} };
+                },
                 lastError: null
+              },
+              extension: {
+                getURL: function(p) { return __jzAssetBase + String(p || '').replace(/^\/+/, ''); }
               },
               storage: {
                 local: __jzStorageArea,
@@ -638,12 +1013,9 @@ object ExtensionManager {
                   if (typeof cb === 'function') { try { cb({ id: 1 }); } catch (e) {} }
                   return Promise.resolve({ id: 1 });
                 },
-                sendMessage: function(tabId, msg, cb) {
-                  if (window.JzExtBridge && window.JzExtBridge.sendMessageToTab) {
-                    window.JzExtBridge.sendMessageToTab(__jzExtId, JSON.stringify(msg || {}));
-                  }
-                  if (typeof cb === 'function') { try { cb({}); } catch (e) {} }
-                  return Promise.resolve({});
+                sendMessage: function(tabId, msg, optsOrCb, maybeCb) {
+                  var cb = (typeof optsOrCb === 'function') ? optsOrCb : maybeCb;
+                  return __jzSendMessage(msg, cb);
                 },
                 executeScript: function(tabId, details, cb) {
                   var d = (typeof tabId === 'object') ? tabId : details;
@@ -653,7 +1025,8 @@ object ExtensionManager {
                   }
                   if (typeof cb === 'function') { try { cb([]); } catch (e) {} }
                   return Promise.resolve([]);
-                }
+                },
+                onUpdated: { addListener: function() {}, removeListener: function() {} }
               },
               scripting: {
                 executeScript: function(inj, cb) {
@@ -673,6 +1046,33 @@ object ExtensionManager {
                   return Promise.resolve([]);
                 }
               },
+              alarms: {
+                create: function() {},
+                clear: function(n, cb) { if (typeof cb === 'function') cb(true); return Promise.resolve(true); },
+                onAlarm: { addListener: function() {}, removeListener: function() {} }
+              },
+              permissions: {
+                contains: function(p, cb) { if (typeof cb === 'function') cb(true); return Promise.resolve(true); },
+                request: function(p, cb) { if (typeof cb === 'function') cb(true); return Promise.resolve(true); }
+              },
+              webRequest: {
+                onBeforeRequest: { addListener: function() {}, removeListener: function() {} },
+                onBeforeSendHeaders: { addListener: function() {}, removeListener: function() {} },
+                onHeadersReceived: { addListener: function() {}, removeListener: function() {} }
+              },
+              declarativeNetRequest: {
+                updateDynamicRules: function(o, cb) { if (typeof cb === 'function') cb(); return Promise.resolve(); }
+              },
+              action: {
+                setBadgeText: function() { return Promise.resolve(); },
+                setBadgeBackgroundColor: function() { return Promise.resolve(); },
+                setIcon: function() { return Promise.resolve(); }
+              },
+              browserAction: {
+                setBadgeText: function() {},
+                setBadgeBackgroundColor: function() {},
+                setIcon: function() {}
+              },
               i18n: {
                 getMessage: function(key) { return __jzLocales[key] || ''; },
                 getUILanguage: function() { return navigator.language || 'en-US'; }
@@ -687,15 +1087,32 @@ object ExtensionManager {
         return """
             (function(u, mList, eList) {
               function matchOne(pat, target) {
-                if (!pat) return false;
+                if (!pat || !target) return false;
                 if (pat === '<all_urls>' || pat === '*://*/*') return /^https?:\/\//i.test(target);
-                var esc = pat.replace(/[.+?^${'$'}()|[\]\\]/g, '\\${'$'}&').replace(/\*/g, '.*');
-                if (pat.indexOf('*://') === 0) {
-                  esc = '^https?:\\/\\/' + esc.slice(7);
-                } else {
-                  esc = '^' + esc;
+                var idx = pat.indexOf('://');
+                if (idx <= 0) return false;
+                var patScheme = pat.slice(0, idx).toLowerCase();
+                var rest = pat.slice(idx + 3);
+                var slash = rest.indexOf('/');
+                var patHost = (slash >= 0 ? rest.slice(0, slash) : rest).toLowerCase();
+                var patPath = slash >= 0 ? rest.slice(slash) : '/*';
+                var urlObj;
+                try { urlObj = new URL(target); } catch (e) { return false; }
+                var uScheme = (urlObj.protocol || '').replace(':', '').toLowerCase();
+                if (patScheme !== '*' && patScheme !== uScheme) return false;
+                if (patScheme === '*' && uScheme !== 'http' && uScheme !== 'https') return false;
+                var uHost = (urlObj.hostname || '').toLowerCase();
+                if (patHost !== '*') {
+                  if (patHost.indexOf('*.') === 0) {
+                    var base = patHost.slice(2);
+                    if (uHost !== base && !uHost.endsWith('.' + base)) return false;
+                  } else if (uHost !== patHost) {
+                    return false;
+                  }
                 }
-                try { return new RegExp(esc + '$', 'i').test(target); } catch (e) { return false; }
+                var uPath = (urlObj.pathname || '/') + (urlObj.search || '');
+                var pathRegex = '^' + patPath.replace(/[.+?^${'$'}()|[\]\\]/g, '\\${'$'}&').replace(/\*/g, '.*') + '${'$'}';
+                try { return new RegExp(pathRegex, 'i').test(uPath); } catch (e) { return false; }
               }
               for (var j = 0; j < eList.length; j++) { if (matchOne(eList[j], u)) return false; }
               for (var i = 0; i < mList.length; i++) { if (matchOne(mList[i], u)) return true; }
@@ -753,20 +1170,14 @@ object ExtensionManager {
         return runCatching { Regex(pathRegex, RegexOption.IGNORE_CASE).matches(urlPath) }.getOrDefault(false)
     }
 
-    private fun getCache(context: Context): List<LoadedExtensionBundle> {
-        val current = loadedCache
-        if (current.isNotEmpty()) return current
-        val list = readIndexFromDisk(context)
-        refreshCache(context, list)
-        return loadedCache
-    }
-
     private fun refreshCache(context: Context, list: List<InstalledExtension>) {
         val bundles = list.mapNotNull { ext ->
             val extDir = File(rootDir(context), ext.folderName)
             val manifestFile = File(extDir, "manifest.json")
             if (!manifestFile.exists()) return@mapNotNull null
-            val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            val manifestText = runCatching { manifestFile.readText(Charsets.UTF_8) }.getOrNull()
+                ?: return@mapNotNull null
+            val manifest = runCatching { JSONObject(manifestText) }.getOrNull()
                 ?: return@mapNotNull null
             val rules = parseContentRules(manifest)
             val jsMap = mutableMapOf<String, String>()
@@ -783,10 +1194,24 @@ object ExtensionManager {
                     }
                 }
             }
+            val bgPaths = if (ext.backgroundScripts.isNotEmpty()) ext.backgroundScripts
+            else parseBackgroundScripts(manifest)
+            val bgCode = bgPaths.mapNotNull { rel ->
+                readExtensionFileText(context, ext.folderName, rel)
+            }.joinToString(";\n")
             val locales = loadLocaleMessages(extDir, manifest.optString("default_locale", "en"))
-            LoadedExtensionBundle(ext, rules, jsMap, cssMap, locales)
+            LoadedExtensionBundle(
+                meta = ext,
+                rules = rules,
+                jsTexts = jsMap,
+                cssTexts = cssMap,
+                manifestJson = manifestText,
+                localeJson = JSONObject(locales).toString(),
+                backgroundCode = bgCode
+            )
         }
         loadedCache = bundles
+        cacheInitialized = true
     }
 
     private fun locateExtensionRoot(stagingDir: File): File {
@@ -800,6 +1225,16 @@ object ExtensionManager {
             .maxDepth(3)
             .firstOrNull { it.isFile && it.name == "manifest.json" }
         return nestedManifest?.parentFile ?: stagingDir
+    }
+
+    private fun parseBackgroundScripts(manifest: JSONObject): List<String> {
+        val bgObj = manifest.optJSONObject("background") ?: return emptyList()
+        val sw = bgObj.optString("service_worker").trim().trimStart('/')
+        val scripts = jsonArrayToList(bgObj.optJSONArray("scripts")).map { it.trimStart('/') }
+        return buildList {
+            if (sw.isNotEmpty()) add(sw)
+            addAll(scripts)
+        }.distinct()
     }
 
     private fun parseContentRules(manifest: JSONObject): List<ExtensionContentRule> {
@@ -886,6 +1321,10 @@ object ExtensionManager {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val bgSingle = o.optString("backgroundScriptPath").takeIf { it.isNotBlank() }
+                    val bgList = jsonArrayToList(o.optJSONArray("backgroundScripts")).ifEmpty {
+                        listOfNotNull(bgSingle)
+                    }
                     add(
                         InstalledExtension(
                             id = o.optString("id"),
@@ -896,7 +1335,8 @@ object ExtensionManager {
                             manifestVersion = o.optInt("manifestVersion", 3),
                             folderName = o.optString("folderName"),
                             popupPath = o.optString("popupPath").takeIf { it.isNotBlank() },
-                            backgroundScriptPath = o.optString("backgroundScriptPath").takeIf { it.isNotBlank() },
+                            backgroundScriptPath = bgSingle,
+                            backgroundScripts = bgList,
                             contentScriptsCount = o.optInt("contentScriptsCount", 0),
                             matchesSummary = jsonArrayToList(o.optJSONArray("matchesSummary")),
                             installedAt = o.optLong("installedAt", System.currentTimeMillis())
@@ -920,6 +1360,7 @@ object ExtensionManager {
                 put("folderName", ext.folderName)
                 put("popupPath", ext.popupPath ?: "")
                 put("backgroundScriptPath", ext.backgroundScriptPath ?: "")
+                put("backgroundScripts", JSONArray(ext.backgroundScripts))
                 put("contentScriptsCount", ext.contentScriptsCount)
                 put("matchesSummary", JSONArray(ext.matchesSummary))
                 put("installedAt", ext.installedAt)

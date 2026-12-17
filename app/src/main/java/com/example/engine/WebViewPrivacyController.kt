@@ -32,6 +32,7 @@ object WebViewPrivacyController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scriptHandlers = WeakHashMap<WebView, ScriptHandler>()
+    private val scriptHashes = WeakHashMap<WebView, Int>()
 
     fun resolveChromiumVersions(context: Context): Pair<String, String> {
         val raw = runCatching {
@@ -71,6 +72,9 @@ object WebViewPrivacyController {
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            runCatching {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
         }
         val targetLayer = if (softwareRenderMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
         if (webView.layerType != targetLayer) {
@@ -141,16 +145,26 @@ object WebViewPrivacyController {
             if (shieldScript.isNotBlank()) append(shieldScript).append('\n')
             if (extraDocumentStartJs.isNotBlank()) append(extraDocumentStartJs)
         }
-        if (combined.isBlank()) return
+        val hash = combined.hashCode()
+        if (scriptHashes[webView] == hash && scriptHandlers.containsKey(webView)) {
+            return
+        }
+        runCatching { scriptHandlers.remove(webView)?.remove() }
+        if (combined.isBlank()) {
+            scriptHashes.remove(webView)
+            return
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching {
                 scriptHandlers[webView] =
                     WebViewCompat.addDocumentStartJavaScript(webView, combined, setOf("*"))
+                scriptHashes[webView] = hash
             }
         }
     }
 
     fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
+        val appCtx = context.applicationContext
         mainHandler.post {
             runCatching {
                 webView?.apply {
@@ -173,15 +187,20 @@ object WebViewPrivacyController {
             }
             runCatching {
                 WebStorage.getInstance().deleteAllData()
-                WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
-                @Suppress("DEPRECATION")
-                WebViewDatabase.getInstance(context).clearFormData()
             }
+            Thread {
+                runCatching {
+                    val db = WebViewDatabase.getInstance(appCtx)
+                    db.clearHttpAuthUsernamePassword()
+                    @Suppress("DEPRECATION")
+                    db.clearFormData()
+                }
+            }.start()
             val cookieManager = CookieManager.getInstance()
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
                 cookieManager.flush()
-                mainHandler.postDelayed({ onDone() }, 25L)
+                mainHandler.postDelayed({ onDone() }, 15L)
             }
         }
     }

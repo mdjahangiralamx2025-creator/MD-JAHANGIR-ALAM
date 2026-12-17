@@ -1190,6 +1190,7 @@ fun ExtensionsManagerSheet(
 fun ExtensionPopupDialog(
     extension: InstalledExtension,
     createBridge: () -> JzWebExtensionBridge,
+    onAttachPopupWebView: (WebView?) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1258,6 +1259,7 @@ fun ExtensionPopupDialog(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                onAttachPopupWebView(this)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.allowFileAccess = true
@@ -1267,7 +1269,8 @@ fun ExtensionPopupDialog(
                                         view: WebView,
                                         request: WebResourceRequest
                                     ): WebResourceResponse? {
-                                        return assetLoader.shouldInterceptRequest(request.url)
+                                        return ExtensionManager.interceptExtensionAsset(ctx, request.url)
+                                            ?: assetLoader.shouldInterceptRequest(request.url)
                                     }
 
                                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -1284,6 +1287,7 @@ fun ExtensionPopupDialog(
                             }
                         },
                         onRelease = { view ->
+                            onAttachPopupWebView(null)
                             view.stopLoading()
                             view.destroy()
                         }
