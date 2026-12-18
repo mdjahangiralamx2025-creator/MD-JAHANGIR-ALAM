@@ -478,6 +478,13 @@ fun MainBrowserScreen(
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
                                             }
+                                            if (WebViewPrivacyController.isAccountsCenterUrl(url)) {
+                                                WebViewPrivacyController.syncViewportForUrl(
+                                                    view,
+                                                    url,
+                                                    viewModel.uiState.value.desktopMode
+                                                )
+                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -516,12 +523,11 @@ fun MainBrowserScreen(
                                                 autoRecoveryAttempts = 0
                                                 recoveryStartedAtMs = 0L
                                                 val latest = viewModel.uiState.value
-                                                if (latest.desktopMode) {
-                                                    view.evaluateJavascript(
-                                                        WebViewPrivacyController.buildViewportZoomJs(true),
-                                                        null
-                                                    )
-                                                }
+                                                WebViewPrivacyController.syncViewportForUrl(
+                                                    view,
+                                                    finishedUrl,
+                                                    latest.desktopMode
+                                                )
                                                 val lowerUrl = finishedUrl.lowercase()
                                                 if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                     view.evaluateJavascript(
@@ -551,6 +557,11 @@ fun MainBrowserScreen(
                                                 return
                                             }
                                             val lowerUrl = url.orEmpty().lowercase()
+                                            WebViewPrivacyController.syncViewportForUrl(
+                                                view,
+                                                url,
+                                                viewModel.uiState.value.desktopMode
+                                            )
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
                                                     TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,

@@ -396,14 +396,16 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         shieldEnabled: Boolean,
         softwareRenderMode: Boolean,
         nativeStealthMode: Boolean,
-        proxyEnabled: Boolean
+        proxyEnabled: Boolean,
+        targetUrl: String? = null
     ) {
         WebViewPrivacyController.configureWebViewSettings(
             webView = webView,
             profile = profile,
             desktopMode = desktopMode,
             softwareRenderMode = softwareRenderMode,
-            nativeStealthMode = nativeStealthMode
+            nativeStealthMode = nativeStealthMode,
+            targetUrl = targetUrl
         )
         WebViewPrivacyController.attachDocumentStartShield(
             webView = webView,
@@ -439,6 +441,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         wv.setNetworkAvailable(true)
+        val urlToLoad = targetUrl ?: wv.url?.takeIf {
+            it.startsWith("http") && !it.startsWith("https://jzpro.local", ignoreCase = true)
+        } ?: uiState.value.currentUrl
         syncWarmWebViewConfig(
             webView = wv,
             profile = profile,
@@ -447,11 +452,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             shieldEnabled = shieldEnabled,
             softwareRenderMode = softwareRenderMode,
             nativeStealthMode = nativeStealthMode,
-            proxyEnabled = proxyEnabled
+            proxyEnabled = proxyEnabled,
+            targetUrl = urlToLoad
         )
-        val urlToLoad = targetUrl ?: wv.url?.takeIf {
-            it.startsWith("http") && !it.startsWith("https://jzpro.local", ignoreCase = true)
-        } ?: uiState.value.currentUrl
         _transient.update {
             it.copy(
                 currentUrl = urlToLoad,
@@ -522,6 +525,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         restartLoadingWatchdog()
         val wv = webViewRef
         if (wv != null) {
+            val shouldOverview = uiState.value.desktopMode &&
+                !WebViewPrivacyController.isAccountsCenterUrl(normalized)
+            if (wv.settings.loadWithOverviewMode != shouldOverview) {
+                wv.settings.loadWithOverviewMode = shouldOverview
+                wv.setInitialScale(0)
+            }
             wv.setNetworkAvailable(true)
             wv.stopLoading()
             wv.loadUrl(normalized)

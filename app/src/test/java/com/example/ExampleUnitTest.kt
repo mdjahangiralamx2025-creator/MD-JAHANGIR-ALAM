@@ -114,4 +114,23 @@ class ExampleUnitTest {
     assertTrue(id1.virtualMac.matches(Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")))
     assertTrue(id2.deviceSerial.startsWith("JZ"))
   }
+
+  @Test
+  fun accountsCenter_usesResponsiveViewportInDesktopMode() {
+    val ig2fa = "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
+    val fb2fa = "https://accountscenter.facebook.com/password_and_security/two_factor"
+    val igHome = "https://www.instagram.com/"
+
+    assertTrue(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(ig2fa))
+    assertTrue(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(fb2fa))
+    assertFalse(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(igHome))
+
+    val js2fa = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, ig2fa)
+    assertTrue(js2fa.contains("width=device-width, initial-scale=1.0"))
+    assertFalse(js2fa.contains("initial-scale=0.35"))
+
+    val jsDesktop = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, igHome)
+    assertTrue(jsDesktop.contains("width=1280"))
+    assertFalse(jsDesktop.contains("initial-scale=0.35"))
+  }
 }

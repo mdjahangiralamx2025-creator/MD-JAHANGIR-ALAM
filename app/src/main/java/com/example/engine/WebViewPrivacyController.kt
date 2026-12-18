@@ -66,7 +66,8 @@ object WebViewPrivacyController {
         profile: DeviceProfile,
         desktopMode: Boolean,
         softwareRenderMode: Boolean,
-        nativeStealthMode: Boolean = true
+        nativeStealthMode: Boolean = true,
+        targetUrl: String? = null
     ) {
         if (webView.layoutParams == null) {
             webView.layoutParams = ViewGroup.LayoutParams(
@@ -101,13 +102,16 @@ object WebViewPrivacyController {
             }
         }
 
+        val isAccountsCenter = isAccountsCenterUrl(targetUrl ?: webView.url)
+        val shouldOverview = desktopMode && !isAccountsCenter
+
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
-        settings.loadWithOverviewMode = desktopMode
+        settings.loadWithOverviewMode = shouldOverview
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
@@ -127,7 +131,7 @@ object WebViewPrivacyController {
             }
         }
 
-        if (desktopMode) {
+        if (shouldOverview || isAccountsCenter) {
             webView.setInitialScale(0)
         }
 
@@ -726,12 +730,38 @@ object WebViewPrivacyController {
         """.trimIndent()
     }
 
-    fun buildViewportZoomJs(desktopMode: Boolean): String {
-        val content = if (desktopMode) {
-            "width=1280, initial-scale=0.35, minimum-scale=0.1, maximum-scale=6.0, user-scalable=yes"
-        } else {
-            "width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
+    fun isAccountsCenterUrl(url: String?): Boolean {
+        val lower = url.orEmpty().lowercase()
+        if (lower.isBlank()) return false
+        return lower.contains("accountscenter.") ||
+            lower.contains("/two_factor") ||
+            lower.contains("/account_overview") ||
+            lower.contains("accountscenter.instagram.com") ||
+            lower.contains("accountscenter.facebook.com")
+    }
+
+    fun syncViewportForUrl(webView: WebView, url: String?, desktopMode: Boolean) {
+        val isAccountsCenter = isAccountsCenterUrl(url)
+        val shouldOverview = desktopMode && !isAccountsCenter
+        val changed = webView.settings.loadWithOverviewMode != shouldOverview
+        webView.settings.loadWithOverviewMode = shouldOverview
+        if (changed) {
+            webView.setInitialScale(0)
         }
+        if (shouldOverview || isAccountsCenter) {
+            webView.evaluateJavascript(buildViewportZoomJs(desktopMode, url), null)
+        }
+    }
+
+    fun buildViewportZoomJs(desktopMode: Boolean, url: String? = null): String {
+        val useMobileResponsive = !desktopMode || isAccountsCenterUrl(url)
+        val content = if (useMobileResponsive) {
+            "width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes"
+        } else {
+            // Avoid forcing initial-scale=0.35 on top of loadWithOverviewMode (prevents microscopic 10% double-shrink)
+            "width=1280, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
+        }
+        val resetScroll = if (useMobileResponsive) "try{window.scrollTo(0,0);}catch(e){}" else ""
         return """
             (function() {
               try {
@@ -744,6 +774,7 @@ object WebViewPrivacyController {
                   meta.content = '$content';
                   if (document.head) document.head.appendChild(meta);
                 }
+                $resetScroll
               } catch (e) {}
             })();
         """.trimIndent()
