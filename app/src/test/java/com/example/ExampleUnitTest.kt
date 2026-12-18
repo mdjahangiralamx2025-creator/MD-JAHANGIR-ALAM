@@ -2,6 +2,7 @@ package com.example
 
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.model.CookieInputParser
+import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfileCatalog
 import com.example.model.IdentityGenerator
 import com.example.model.ProxyParser
@@ -84,6 +85,18 @@ class ExampleUnitTest {
     assertEquals("abc123", cookies["sessionid"])
     assertEquals("xyz", cookies["csrftoken"])
     assertEquals("999", cookies["ds_user_id"])
+
+    val igSet = CookieInputParser.parseRich("sessionid=abc123; ds_user_id=999")
+    assertEquals(CookieSiteTarget.INSTAGRAM, igSet.detectedTarget)
+
+    val fbSet = CookieInputParser.parseRich("c_user=100089123456; xs=tok123; datr=abc")
+    assertEquals(CookieSiteTarget.FACEBOOK, fbSet.detectedTarget)
+    assertEquals("100089123456", fbSet.cookieMap["c_user"])
+
+    val customJson = """[{"name":"sid","value":"v1","domain":".example.org","path":"/"}]"""
+    val customSet = CookieInputParser.parseRich(customJson)
+    assertEquals(CookieSiteTarget.CURRENT_SITE, customSet.detectedTarget)
+    assertEquals("example.org", customSet.customDomain)
 
     val id1 = IdentityGenerator.randomVirtualIdentity("chrome_s24_ultra")
     val id2 = IdentityGenerator.randomVirtualIdentity("chrome_s24_ultra")

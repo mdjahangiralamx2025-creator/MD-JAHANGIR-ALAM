@@ -79,6 +79,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.BuildConfig
 import com.example.R
 import com.example.model.CookieInputParser
+import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfileCatalog
 import com.example.model.ProxyItem
 import com.example.model.ProxyParser
@@ -921,14 +922,25 @@ fun DeviceAndIdentitySheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CookiesLoginModal(
+    currentSiteLabel: String,
     onDismiss: () -> Unit,
     onReadClipboard: () -> String,
-    onLoginCookies: (String) -> Unit
+    onLoginCookies: (String, CookieSiteTarget) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var cookiesText by remember { mutableStateOf("") }
-    val parsedMap = remember(cookiesText) { CookieInputParser.parseToMap(cookiesText) }
-    val hasSessionId = !parsedMap["sessionid"].isNullOrBlank()
+    var selectedTarget by remember { mutableStateOf(CookieSiteTarget.AUTO) }
+    val parsedSet = remember(cookiesText) { CookieInputParser.parseRich(cookiesText) }
+    val parsedMap = parsedSet.cookieMap
+    val hasIgSession = !parsedMap["sessionid"].isNullOrBlank()
+    val fbUid = parsedMap["c_user"].orEmpty().ifBlank { parsedMap["i_user"].orEmpty() }
+    val hasFbSession = fbUid.isNotBlank() && !parsedMap["xs"].isNullOrBlank()
+
+    val effectiveTarget = if (selectedTarget == CookieSiteTarget.AUTO) {
+        parsedSet.detectedTarget
+    } else {
+        selectedTarget
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -939,7 +951,7 @@ fun CookiesLoginModal(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -952,9 +964,9 @@ fun CookiesLoginModal(
                 ) {
                     Icon(Icons.Rounded.Key, contentDescription = null, tint = EmeraldLive)
                     Column {
-                        Text("Instagram Cookies Login", style = MaterialTheme.typography.titleLarge)
+                        Text("Cookies Login (All Sites)", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Paste header string or JSON cookies to log in instantly",
+                            "Paste Instagram, Facebook, or any site cookies (header or JSON)",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -965,11 +977,37 @@ fun CookiesLoginModal(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CookieSiteTarget.entries.forEach { target ->
+                    val label = if (target == CookieSiteTarget.CURRENT_SITE && currentSiteLabel.isNotBlank()) {
+                        currentSiteLabel.take(12)
+                    } else {
+                        target.label
+                    }
+                    FilterChip(
+                        selected = selectedTarget == target,
+                        onClick = { selectedTarget = target },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = cookiesText,
                 onValueChange = { cookiesText = it },
-                label = { Text("Paste Instagram Cookies") },
-                placeholder = { Text("sessionid=...; csrftoken=...; ds_user_id=...;") },
+                label = { Text("Paste Cookies (IG / FB / Any Site)") },
+                placeholder = { Text("c_user=...; xs=...;  OR  sessionid=...; csrftoken=...;  OR  [{...}]") },
                 minLines = 4,
                 maxLines = 7,
                 modifier = Modifier
@@ -983,20 +1021,26 @@ fun CookiesLoginModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (parsedMap.isNotEmpty()) {
+                    val statusText = when {
+                        hasFbSession -> "FB Ready • UID: $fbUid (${parsedMap.size})"
+                        hasIgSession -> "IG Ready • sessionid (${parsedMap.size})"
+                        parsedSet.customDomain.isNotBlank() -> "${parsedSet.customDomain} • ${parsedMap.size} cookies"
+                        else -> "${parsedMap.size} cookies parsed (${effectiveTarget.label})"
+                    }
                     Text(
-                        text = if (hasSessionId) {
-                            "${parsedMap.size} cookies • sessionid ready"
-                        } else {
-                            "${parsedMap.size} cookies parsed"
-                        },
+                        text = statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (hasSessionId) EmeraldLive else CyanPrimary
+                        color = if (hasFbSession || hasIgSession) EmeraldLive else CyanPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 } else {
                     Text(
-                        text = "Supports key=value; and JSON array",
+                        text = "Auto-detects FB, IG, or JSON domains",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+                        color = TextMuted,
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
@@ -1018,7 +1062,7 @@ fun CookiesLoginModal(
             }
 
             Button(
-                onClick = { onLoginCookies(cookiesText) },
+                onClick = { onLoginCookies(cookiesText, selectedTarget) },
                 enabled = parsedMap.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = BtnSheet),
                 modifier = Modifier
@@ -1028,7 +1072,16 @@ fun CookiesLoginModal(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Login / Start Instagram", fontWeight = FontWeight.Bold)
+                val ctaLabel = when (effectiveTarget) {
+                    CookieSiteTarget.FACEBOOK -> "Login & Open Facebook"
+                    CookieSiteTarget.INSTAGRAM -> "Login & Open Instagram"
+                    CookieSiteTarget.CURRENT_SITE -> {
+                        if (parsedSet.customDomain.isNotBlank()) "Login & Open ${parsedSet.customDomain}"
+                        else "Login & Open Site"
+                    }
+                    CookieSiteTarget.AUTO -> "Login & Open Detected Site"
+                }
+                Text(ctaLabel, fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(14.dp))

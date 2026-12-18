@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,8 +17,10 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfile
 import com.example.model.DeviceProfileCatalog
+import com.example.model.ParsedCookieSet
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
 import java.util.WeakHashMap
@@ -26,7 +29,8 @@ data class CookieSnapshot(
     val rawCookieHeader: String,
     val cookieCount: Int,
     val hasSessionId: Boolean,
-    val dsUserId: String
+    val dsUserId: String,
+    val platformHint: String = ""
 )
 
 object WebViewPrivacyController {
@@ -266,57 +270,188 @@ object WebViewPrivacyController {
         }
     }
 
-    fun injectInstagramCookies(cookieMap: Map<String, String>, onDone: () -> Unit) {
+    fun injectCookiesUniversal(
+        parsed: ParsedCookieSet,
+        targetChoice: CookieSiteTarget,
+        currentUrl: String,
+        onDone: (String) -> Unit
+    ): String {
+        val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+        val effectiveTarget = when {
+            targetChoice != CookieSiteTarget.AUTO -> targetChoice
+            parsed.detectedTarget != CookieSiteTarget.AUTO -> parsed.detectedTarget
+            currentHost.contains("facebook.com") || currentHost.contains("fb.com") -> CookieSiteTarget.FACEBOOK
+            currentHost.isNotBlank() && !currentHost.contains("instagram.com") -> CookieSiteTarget.CURRENT_SITE
+            else -> CookieSiteTarget.INSTAGRAM
+        }
+
+        val landingUrl = when (effectiveTarget) {
+            CookieSiteTarget.FACEBOOK -> "https://m.facebook.com/"
+            CookieSiteTarget.INSTAGRAM -> "https://www.instagram.com/"
+            CookieSiteTarget.CURRENT_SITE, CookieSiteTarget.AUTO -> {
+                when {
+                    parsed.customDomain.isNotBlank() -> "https://${parsed.customDomain.trimStart('.')}/"
+                    currentUrl.startsWith("http", ignoreCase = true) &&
+                        !currentUrl.startsWith("https://jzpro.local", ignoreCase = true) -> currentUrl
+                    else -> "https://www.instagram.com/"
+                }
+            }
+        }
+
         mainHandler.post {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
-            val domains = listOf("https://www.instagram.com", "https://instagram.com")
-            domains.forEach { domain ->
-                cookieMap.forEach { (key, value) ->
-                    val cleanVal = value.replace(";", "").trim()
-                    cm.setCookie(domain, "$key=$cleanVal; Domain=.instagram.com; Path=/; Secure")
+            parsed.entries.forEach { entry ->
+                val cleanVal = entry.value.replace(";", "").trim()
+                val explicitDomain = entry.domain.trim()
+                val cleanPath = entry.path.ifBlank { "/" }
+                when {
+                    explicitDomain.isNotBlank() && effectiveTarget == CookieSiteTarget.CURRENT_SITE -> {
+                        val hostOnly = explicitDomain.trimStart('.')
+                        val targetOrigin = "https://$hostOnly"
+                        cm.setCookie(targetOrigin, "${entry.name}=$cleanVal; Domain=$explicitDomain; Path=$cleanPath; Secure")
+                    }
+                    effectiveTarget == CookieSiteTarget.FACEBOOK -> {
+                        listOf("https://m.facebook.com", "https://www.facebook.com", "https://facebook.com").forEach { origin ->
+                            cm.setCookie(origin, "${entry.name}=$cleanVal; Domain=.facebook.com; Path=$cleanPath; Secure")
+                        }
+                    }
+                    effectiveTarget == CookieSiteTarget.INSTAGRAM -> {
+                        listOf("https://www.instagram.com", "https://instagram.com").forEach { origin ->
+                            cm.setCookie(origin, "${entry.name}=$cleanVal; Domain=.instagram.com; Path=$cleanPath; Secure")
+                        }
+                    }
+                    else -> {
+                        val host = runCatching { Uri.parse(landingUrl).host.orEmpty() }.getOrDefault("")
+                        val origin = if (host.isNotBlank()) "https://$host" else landingUrl
+                        val domAttr = if (host.contains(".")) "; Domain=.${host.removePrefix("www.")}" else ""
+                        cm.setCookie(origin, "${entry.name}=$cleanVal$domAttr; Path=$cleanPath; Secure")
+                    }
                 }
             }
-            onDone()
+            onDone(landingUrl)
             Thread { runCatching { cm.flush() } }.start()
         }
+        return landingUrl
     }
 
-    fun readActiveCookies(currentUrl: String?): CookieSnapshot {
-        val cookieManager = CookieManager.getInstance()
-        val urlsToCheck = linkedSetOf(
-            "https://www.instagram.com/",
-            "https://instagram.com/",
-            "https://i.instagram.com/"
+    fun extractFacebookUid(currentUrl: String? = null): String {
+        val cm = CookieManager.getInstance()
+        val fbUrls = linkedSetOf(
+            "https://m.facebook.com/",
+            "https://www.facebook.com/",
+            "https://facebook.com/",
+            "https://mbasic.facebook.com/"
         )
-        if (!currentUrl.isNullOrBlank() && currentUrl.startsWith("http")) {
-            urlsToCheck.add(currentUrl)
+        if (!currentUrl.isNullOrBlank() &&
+            (currentUrl.contains("facebook.com", ignoreCase = true) || currentUrl.contains("fb.com", ignoreCase = true))
+        ) {
+            fbUrls.add(currentUrl)
         }
-
-        val mergedMap = linkedMapOf<String, String>()
-        urlsToCheck.forEach { url ->
-            val raw = runCatching { cookieManager.getCookie(url).orEmpty() }.getOrDefault("")
+        var fallbackIUser = ""
+        fbUrls.forEach { url ->
+            val raw = runCatching { cm.getCookie(url).orEmpty() }.getOrDefault("")
             raw.split(";").forEach { part ->
                 val trimmed = part.trim()
-                val eqIdx = trimmed.indexOf('=')
-                if (eqIdx > 0) {
-                    val key = trimmed.substring(0, eqIdx).trim()
-                    val value = trimmed.substring(eqIdx + 1).trim()
-                    if (key.isNotEmpty()) {
-                        mergedMap[key] = value
+                val eq = trimmed.indexOf('=')
+                if (eq > 0) {
+                    val key = trimmed.substring(0, eq).trim()
+                    val value = trimmed.substring(eq + 1).trim()
+                    if (key == "c_user" && value.isNotBlank()) {
+                        return value
+                    }
+                    if (key == "i_user" && value.isNotBlank() && fallbackIUser.isBlank()) {
+                        fallbackIUser = value
                     }
                 }
             }
         }
+        return fallbackIUser
+    }
+
+    fun readActiveCookies(currentUrl: String?): CookieSnapshot {
+        val cookieManager = CookieManager.getInstance()
+        val host = runCatching { Uri.parse(currentUrl.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
+        val igUrls = listOf(
+            "https://www.instagram.com/",
+            "https://instagram.com/",
+            "https://i.instagram.com/",
+            "https://accountscenter.instagram.com/"
+        )
+        val fbUrls = listOf(
+            "https://m.facebook.com/",
+            "https://www.facebook.com/",
+            "https://facebook.com/",
+            "https://mbasic.facebook.com/",
+            "https://accountscenter.facebook.com/"
+        )
+
+        val urlsToCheck = linkedSetOf<String>()
+        val siteLabel: String
+        when {
+            host.contains("facebook.com") || host.contains("fb.com") -> {
+                siteLabel = "Facebook"
+                urlsToCheck.addAll(fbUrls)
+                if (!currentUrl.isNullOrBlank()) urlsToCheck.add(currentUrl)
+            }
+            host.contains("instagram.com") -> {
+                siteLabel = "Instagram"
+                urlsToCheck.addAll(igUrls)
+                if (!currentUrl.isNullOrBlank()) urlsToCheck.add(currentUrl)
+            }
+            host.isNotBlank() && currentUrl?.startsWith("http") == true -> {
+                siteLabel = host.removePrefix("www.")
+                urlsToCheck.add(currentUrl)
+                urlsToCheck.add("https://$host/")
+                urlsToCheck.add("https://${host.removePrefix("www.")}/")
+            }
+            else -> {
+                siteLabel = "Browser"
+                urlsToCheck.addAll(igUrls)
+                urlsToCheck.addAll(fbUrls)
+            }
+        }
+
+        fun collectFromUrls(urls: Iterable<String>): LinkedHashMap<String, String> {
+            val map = linkedMapOf<String, String>()
+            urls.forEach { url ->
+                val raw = runCatching { cookieManager.getCookie(url).orEmpty() }.getOrDefault("")
+                raw.split(";").forEach { part ->
+                    val trimmed = part.trim()
+                    val eqIdx = trimmed.indexOf('=')
+                    if (eqIdx > 0) {
+                        val key = trimmed.substring(0, eqIdx).trim()
+                        val value = trimmed.substring(eqIdx + 1).trim()
+                        if (key.isNotEmpty()) {
+                            map[key] = value
+                        }
+                    }
+                }
+            }
+            return map
+        }
+
+        var mergedMap = collectFromUrls(urlsToCheck)
+        if (mergedMap.isEmpty() && host.isNotBlank()) {
+            mergedMap = collectFromUrls(igUrls + fbUrls)
+        }
 
         val header = mergedMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank()
-        val dsUserId = mergedMap["ds_user_id"].orEmpty()
+        val fbUid = mergedMap["c_user"].orEmpty().ifBlank { mergedMap["i_user"].orEmpty() }
+        val igUid = mergedMap["ds_user_id"].orEmpty()
+        val hasSessionId = !mergedMap["sessionid"].isNullOrBlank() ||
+            (fbUid.isNotBlank() && !mergedMap["xs"].isNullOrBlank())
+        val detectedHint = when {
+            fbUid.isNotBlank() || !mergedMap["xs"].isNullOrBlank() -> "Facebook"
+            !mergedMap["sessionid"].isNullOrBlank() || igUid.isNotBlank() -> "Instagram"
+            else -> siteLabel
+        }
         return CookieSnapshot(
             rawCookieHeader = header,
             cookieCount = mergedMap.size,
             hasSessionId = hasSessionId,
-            dsUserId = dsUserId
+            dsUserId = fbUid.ifBlank { igUid },
+            platformHint = detectedHint
         )
     }
 

@@ -59,6 +59,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageAccounts
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -79,13 +81,11 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -140,10 +140,20 @@ import com.example.engine.WebViewPrivacyController
 import com.example.model.DeviceProfileCatalog
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.BrandBlue
+import com.example.ui.theme.BtnClearView
+import com.example.ui.theme.BtnCopyCookies
+import com.example.ui.theme.BtnCustomDevice
 import com.example.ui.theme.BtnDeleteData
 import com.example.ui.theme.BtnDesktopActive
+import com.example.ui.theme.BtnDesktopOff
+import com.example.ui.theme.BtnFb
+import com.example.ui.theme.BtnFbUid
+import com.example.ui.theme.BtnIg
+import com.example.ui.theme.BtnMacChanger
+import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
+import com.example.ui.theme.BtnReload
+import com.example.ui.theme.BtnSheet
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
@@ -151,7 +161,6 @@ import com.example.ui.theme.EmeraldLive
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceDock
-import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -300,10 +309,22 @@ fun MainBrowserScreen(
                         onOpenDeviceSheet = { showDeviceSheet = true },
                         onOpenTelegram = { viewModel.openTelegramChannel(context) },
                         onDeleteData = { viewModel.deleteAllData(reloadAfter = true) },
+                        onOpenIg = {
+                            focusManager.clearFocus()
+                            viewModel.openInstagram()
+                        },
+                        onOpenFb = {
+                            focusManager.clearFocus()
+                            viewModel.openFacebook()
+                        },
+                        onCopyFbUid = { viewModel.copyFacebookUid() },
                         onCopyCookies = { viewModel.copyActiveCookies() },
                         onMacReset = { viewModel.rotateVirtualMacAndIdentity() },
                         onToggleDesktop = { viewModel.toggleDesktopMode() },
-                        onToggleTwoFactor = { viewModel.toggleAutoTwoFactor() },
+                        onOpenTwoFactor = {
+                            focusManager.clearFocus()
+                            viewModel.openTwoFactorManual()
+                        },
                         onCopyTwoFactorKey = { viewModel.extractAndCopyTwoFactorKey() },
                         onOpenUsernameChanger = {
                             focusManager.clearFocus()
@@ -977,11 +998,15 @@ fun MainBrowserScreen(
     }
 
     if (showCookiesLoginSheet) {
+        val currentHostLabel = remember(uiState.currentUrl) {
+            runCatching { Uri.parse(uiState.currentUrl).host?.removePrefix("www.") }.getOrNull().orEmpty()
+        }
         CookiesLoginModal(
+            currentSiteLabel = currentHostLabel,
             onDismiss = { showCookiesLoginSheet = false },
             onReadClipboard = viewModel::readFromClipboard,
-            onLoginCookies = { raw ->
-                viewModel.loginWithInstagramCookies(raw) {
+            onLoginCookies = { raw, target ->
+                viewModel.loginWithCookies(raw, target) {
                     showCookiesLoginSheet = false
                 }
             }
@@ -1011,10 +1036,13 @@ private fun TopBrowserDock(
     onOpenDeviceSheet: () -> Unit,
     onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
+    onOpenIg: () -> Unit,
+    onOpenFb: () -> Unit,
+    onCopyFbUid: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
     onToggleDesktop: () -> Unit,
-    onToggleTwoFactor: () -> Unit,
+    onOpenTwoFactor: () -> Unit,
     onCopyTwoFactorKey: () -> Unit,
     onOpenUsernameChanger: () -> Unit,
     onOpenManageAccounts: () -> Unit,
@@ -1030,7 +1058,7 @@ private fun TopBrowserDock(
 
     Surface(
         color = SurfaceDock,
-        shadowElevation = 4.dp
+        shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier
@@ -1039,7 +1067,7 @@ private fun TopBrowserDock(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Compact Header row: App Logo + JZ PRO + Real Stealth tag + Telegram + Proxy/IP + Collapse
+            // Vivid Header row: App Logo + JZ PRO + Stealth tag + Telegram + Proxy/IP + Collapse
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1047,7 +1075,7 @@ private fun TopBrowserDock(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BorderSubtle),
+                    border = BorderStroke(1.2.dp, CyanPrimary.copy(alpha = 0.7f)),
                     color = ObsidianBg,
                     modifier = Modifier.size(30.dp)
                 ) {
@@ -1063,8 +1091,8 @@ private fun TopBrowserDock(
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CyanPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1084,7 +1112,7 @@ private fun TopBrowserDock(
                         Text(
                             text = "${BuildConfig.VERSION_NAME} • $modeLabel • ${uiState.virtualIdentity.virtualMac.takeLast(5)}",
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1094,9 +1122,9 @@ private fun TopBrowserDock(
 
                 // Direct Telegram Channel Button with Real Telegram Logo
                 Surface(
-                    color = SurfaceCard,
+                    color = Color(0xFF0088CC),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BorderSubtle),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
                     modifier = Modifier
                         .clickable(onClick = onOpenTelegram)
                         .testTag("header_telegram_btn")
@@ -1115,8 +1143,8 @@ private fun TopBrowserDock(
                             text = "Telegram",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1124,16 +1152,19 @@ private fun TopBrowserDock(
                 }
 
                 // Active Proxy / Live VPN IP Pill
-                val hasIpOrProxy = uiState.proxyEnabled || uiState.lastExitIp.isNotBlank()
                 Surface(
-                    color = if (uiState.proxyEnabled) BtnProxyOn else SurfaceCard,
+                    color = when {
+                        uiState.proxyEnabled -> EmeraldLive
+                        uiState.lastExitIp.isNotBlank() -> SurfaceCard
+                        else -> SurfaceCard
+                    },
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(
                         1.dp,
                         when {
-                            uiState.proxyEnabled -> EmeraldLive.copy(alpha = 0.65f)
-                            uiState.lastExitIp.isNotBlank() -> CyanPrimary.copy(alpha = 0.45f)
-                            else -> BorderSubtle
+                            uiState.proxyEnabled -> Color.White.copy(alpha = 0.35f)
+                            uiState.lastExitIp.isNotBlank() -> CyanPrimary.copy(alpha = 0.65f)
+                            else -> BtnProxyOff.copy(alpha = 0.6f)
                         }
                     ),
                     modifier = Modifier
@@ -1151,9 +1182,9 @@ private fun TopBrowserDock(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        uiState.proxyEnabled -> EmeraldLive
+                                        uiState.proxyEnabled -> Color.White
                                         uiState.lastExitIp.isNotBlank() -> CyanPrimary
-                                        else -> TextMuted
+                                        else -> BtnProxyOff
                                     }
                                 )
                         )
@@ -1167,8 +1198,8 @@ private fun TopBrowserDock(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (uiState.proxyEnabled) EmeraldLive else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.proxyEnabled) Color.White else TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1188,31 +1219,29 @@ private fun TopBrowserDock(
                     Icon(
                         imageVector = if (controlsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
                         contentDescription = "Toggle control buttons",
-                        tint = TextSecondary,
+                        tint = CyanPrimary,
                         modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
-            // Segmented Top Strip: Open 2FA | Copy 2FA | UserChanger | Manage
+            // Segmented Top Strip: Manual Open 2FA | Copy 2FA | UserChanger | Manage
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TopToggleChip(
-                    label = if (uiState.autoTwoFactorEnabled) "Open 2FA ON" else "Open 2FA",
+                    label = "Open 2FA",
                     icon = Icons.Rounded.VerifiedUser,
-                    active = uiState.autoTwoFactorEnabled,
                     accentColor = EmeraldLive,
                     tag = "toggle_two_factor",
-                    onClick = onToggleTwoFactor,
-                    modifier = Modifier.weight(1.05f)
+                    onClick = onOpenTwoFactor,
+                    modifier = Modifier.weight(1.0f)
                 )
                 TopToggleChip(
                     label = "Copy 2FA",
                     icon = Icons.Rounded.Key,
-                    active = false,
                     accentColor = AmberWarn,
                     tag = "btn_copy_2fa_key",
                     onClick = onCopyTwoFactorKey,
@@ -1221,7 +1250,6 @@ private fun TopBrowserDock(
                 TopToggleChip(
                     label = "UserChanger",
                     icon = Icons.Rounded.ManageAccounts,
-                    active = false,
                     accentColor = CyanPrimary,
                     tag = "btn_user_changer_direct",
                     onClick = onOpenUsernameChanger,
@@ -1230,15 +1258,14 @@ private fun TopBrowserDock(
                 TopToggleChip(
                     label = "Manage",
                     icon = Icons.Rounded.AdminPanelSettings,
-                    active = false,
                     accentColor = CoralAccent,
                     tag = "btn_manage_accounts",
                     onClick = onOpenManageAccounts,
-                    modifier = Modifier.weight(0.85f)
+                    modifier = Modifier.weight(0.9f)
                 )
             }
 
-            // Clean Empty-By-Default Search Bar + Search Button
+            // Empty-By-Default Search Bar + Vivid Search Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1247,8 +1274,8 @@ private fun TopBrowserDock(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(35.dp),
-                    color = ObsidianBg,
+                        .height(34.dp),
+                    color = SurfaceCard,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, BorderSubtle)
                 ) {
@@ -1280,11 +1307,23 @@ private fun TopBrowserDock(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Instagram Home") },
-                                    onClick = { onSelectQuickSite("https://www.instagram.com/") }
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_IG_HOME) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Instagram Sign Up") },
                                     onClick = { onSelectQuickSite("https://www.instagram.com/accounts/emailsignup/") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Facebook Mobile (m.facebook.com)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_FB_HOME) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Facebook 2FA Center") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_FB_TWO_FACTOR) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Instagram 2FA Center (Dark)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_TWO_FACTOR_DARK) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Manage Accounts (Dark)") },
@@ -1293,10 +1332,6 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Outlook Sign Up (Mail)") },
                                     onClick = { onSelectQuickSite("https://signup.live.com/") }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Outlook Inbox") },
-                                    onClick = { onSelectQuickSite("https://outlook.live.com/mail/") }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Check IP (api.ipify.org)") },
@@ -1360,58 +1395,88 @@ private fun TopBrowserDock(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(35.dp)
+                        .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(BrandBlue)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(BtnProxyOff, BtnProxyOn)
+                            )
+                        )
                         .clickable(onClick = onGoUrl)
                         .testTag("go_url_button")
                 ) {
                     Icon(
                         Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.action_go),
-                        tint = TextPrimary,
+                        tint = Color.White,
                         modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
-            // Cohesive Dark Utility Action Grid (5 on Row 1 + 4 on Row 2)
+            // Vivid Compact 4x3 Colored Action Grid
             AnimatedVisibility(
                 visible = controlsExpanded,
                 enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Row 1: Delete | IG | FB | FB UID
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         GridActionPill(
                             label = "Delete",
                             icon = Icons.Rounded.DeleteSweep,
-                            surfaceColor = BtnDeleteData,
-                            borderColor = CrimsonDanger.copy(alpha = 0.45f),
-                            iconTint = CrimsonDanger,
+                            bgColor = BtnDeleteData,
                             tag = "btn_delete_data",
                             onClick = onDeleteData,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
+                            label = "IG",
+                            icon = Icons.Rounded.PhotoCamera,
+                            bgColor = BtnIg,
+                            tag = "btn_ig_home",
+                            onClick = onOpenIg,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GridActionPill(
+                            label = "FB",
+                            icon = Icons.Rounded.Public,
+                            bgColor = BtnFb,
+                            tag = "btn_fb_home",
+                            onClick = onOpenFb,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GridActionPill(
+                            label = "FB UID",
+                            icon = Icons.Rounded.Badge,
+                            bgColor = BtnFbUid,
+                            tag = "btn_fb_uid",
+                            onClick = onCopyFbUid,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 2: MAC | Desktop | Browser | Reload
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        GridActionPill(
                             label = "MAC",
                             icon = Icons.Rounded.Fingerprint,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = CyanPrimary,
+                            bgColor = BtnMacChanger,
                             tag = "btn_mac_changer",
                             onClick = onMacReset,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = "Desktop",
+                            label = if (uiState.desktopMode) "Desktop ON" else "Desktop",
                             icon = if (uiState.desktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.Smartphone,
-                            surfaceColor = if (uiState.desktopMode) BtnDesktopActive else SurfaceCard,
-                            borderColor = if (uiState.desktopMode) CyanPrimary.copy(alpha = 0.65f) else BorderSubtle,
-                            iconTint = if (uiState.desktopMode) CyanPrimary else TextSecondary,
+                            bgColor = if (uiState.desktopMode) BtnDesktopActive else BtnDesktopOff,
                             tag = "btn_desktop_toggle",
                             onClick = onToggleDesktop,
                             modifier = Modifier.weight(1f)
@@ -1420,9 +1485,7 @@ private fun TopBrowserDock(
                             label = "Browser",
                             icon = Icons.Rounded.Devices,
                             drawableLogoRes = activeBrowserBrand.logoRes,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = TextPrimary,
+                            bgColor = BtnCustomDevice,
                             tag = "btn_custom_device",
                             onClick = onOpenDeviceSheet,
                             modifier = Modifier.weight(1f)
@@ -1430,25 +1493,22 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = "Reload",
                             icon = Icons.Rounded.Refresh,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = TextSecondary,
+                            bgColor = BtnReload,
                             tag = "btn_reload",
                             onClick = onReload,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
+                    // Row 3: Copy Cookies | Cookies Login | Full Screen | Proxy
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         GridActionPill(
                             label = "Copy Cookies",
                             icon = Icons.Rounded.Cookie,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = AmberWarn,
+                            bgColor = BtnCopyCookies,
                             tag = "btn_copy_cookies",
                             onClick = onCopyCookies,
                             modifier = Modifier.weight(1f)
@@ -1456,9 +1516,7 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = "Cookies Login",
                             icon = Icons.Rounded.Key,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = EmeraldLive,
+                            bgColor = BtnSheet,
                             tag = "btn_cookies_login",
                             onClick = onOpenCookiesLogin,
                             modifier = Modifier.weight(1f)
@@ -1466,9 +1524,7 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = "Full Screen",
                             icon = Icons.Rounded.Fullscreen,
-                            surfaceColor = SurfaceCard,
-                            borderColor = BorderSubtle,
-                            iconTint = TextSecondary,
+                            bgColor = BtnClearView,
                             tag = "btn_clear_view",
                             onClick = onFullScreen,
                             modifier = Modifier.weight(1f)
@@ -1476,10 +1532,7 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = if (uiState.proxyEnabled) "Proxy ON" else "Proxy",
                             icon = Icons.Rounded.VpnLock,
-                            surfaceColor = if (uiState.proxyEnabled) BtnProxyOn else SurfaceCard,
-                            borderColor = if (uiState.proxyEnabled) EmeraldLive.copy(alpha = 0.65f) else BorderSubtle,
-                            iconTint = if (uiState.proxyEnabled) EmeraldLive else CyanPrimary,
-                            labelColor = if (uiState.proxyEnabled) EmeraldLive else TextPrimary,
+                            bgColor = if (uiState.proxyEnabled) EmeraldLive else BtnProxyOff,
                             tag = "btn_proxy_toggle",
                             onClick = onToggleProxy,
                             modifier = Modifier.weight(1f)
@@ -1495,13 +1548,10 @@ private fun TopBrowserDock(
 private fun GridActionPill(
     label: String,
     icon: ImageVector,
-    surfaceColor: Color,
-    borderColor: Color,
-    iconTint: Color,
+    bgColor: Color,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    labelColor: Color = TextPrimary,
     @DrawableRes drawableLogoRes: Int? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1514,20 +1564,25 @@ private fun GridActionPill(
         ),
         label = "pill_scale"
     )
-    val animatedSurface by animateColorAsState(
-        targetValue = surfaceColor,
-        animationSpec = tween(110),
-        label = "pill_surface"
+    val animatedBg by animateColorAsState(
+        targetValue = bgColor,
+        animationSpec = tween(120),
+        label = "pill_bg"
     )
 
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = animatedSurface,
-        border = BorderStroke(1.dp, borderColor),
+    Box(
         modifier = modifier
             .scale(scale)
-            .height(36.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .height(33.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        animatedBg,
+                        animatedBg.copy(alpha = 0.78f)
+                    )
+                )
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(color = Color.White),
@@ -1540,30 +1595,30 @@ private fun GridActionPill(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 3.dp, vertical = 2.dp)
+                .padding(horizontal = 2.dp, vertical = 2.dp)
         ) {
             if (drawableLogoRes != null) {
                 Image(
                     painter = painterResource(drawableLogoRes),
                     contentDescription = label,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = iconTint,
-                    modifier = Modifier.size(13.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
                 )
             }
             Spacer(Modifier.height(1.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = labelColor,
-                fontSize = 8.8.sp,
-                lineHeight = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                fontSize = 8.6.sp,
+                lineHeight = 9.5.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -1577,18 +1632,17 @@ private fun GridActionPill(
 private fun TopToggleChip(
     label: String,
     icon: ImageVector,
-    active: Boolean,
     accentColor: Color,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = if (active) accentColor.copy(alpha = 0.16f) else SurfaceCard,
+        color = accentColor.copy(alpha = 0.16f),
         shape = RoundedCornerShape(7.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (active) accentColor.copy(alpha = 0.7f) else BorderSubtle
+            color = accentColor.copy(alpha = 0.72f)
         ),
         modifier = modifier
             .height(27.dp)
@@ -1612,7 +1666,7 @@ private fun TopToggleChip(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = TextPrimary,
                 maxLines = 1,
                 softWrap = false,

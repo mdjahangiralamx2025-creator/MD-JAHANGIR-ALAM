@@ -19,6 +19,7 @@ import com.example.engine.ProxyNetworkEngine
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
 import com.example.model.CookieInputParser
+import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfile
 import com.example.model.DeviceProfileCatalog
 import com.example.model.IdentityGenerator
@@ -93,8 +94,12 @@ sealed interface BrowserEffect {
 class JzBrowserViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
+        const val URL_IG_HOME = "https://www.instagram.com/"
+        const val URL_FB_HOME = "https://m.facebook.com/"
         const val URL_TWO_FACTOR_DARK =
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
+        const val URL_FB_TWO_FACTOR =
+            "https://accountscenter.facebook.com/password_and_security/two_factor"
         const val URL_ACCOUNT_OVERVIEW =
             "https://accountscenter.instagram.com/account_overview/"
         const val URL_MANAGE_DARK =
@@ -525,6 +530,29 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openInstagram() {
+        navigateToInput(URL_IG_HOME)
+    }
+
+    fun openFacebook() {
+        navigateToInput(URL_FB_HOME)
+    }
+
+    fun openTwoFactorManual() {
+        val current = uiState.value.currentUrl.lowercase()
+        val isOnFb = current.contains("facebook.com") || current.contains("fb.com")
+        val isOnIg = current.contains("instagram.com")
+        val fbUid = WebViewPrivacyController.extractFacebookUid(uiState.value.currentUrl)
+        val igSnap = WebViewPrivacyController.readActiveCookies(URL_IG_HOME)
+        val targetUrl = when {
+            isOnFb -> URL_FB_TWO_FACTOR
+            isOnIg && igSnap.hasSessionId -> URL_TWO_FACTOR_DARK
+            fbUid.isNotBlank() && !igSnap.hasSessionId -> URL_FB_TWO_FACTOR
+            else -> URL_TWO_FACTOR_DARK
+        }
+        navigateToInput(targetUrl)
+    }
+
     fun openUsernameChanger() {
         navigateToInput(URL_ACCOUNT_OVERVIEW)
     }
@@ -577,39 +605,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onPageNavigatedCheck(url: String?) {
-        val cleanUrl = url?.lowercase().orEmpty()
-        if (cleanUrl.isBlank()) return
-        val state = uiState.value
-
-        val shouldCheckRedirect = state.autoTwoFactorEnabled &&
-            !hasRedirectedThisSession &&
-            cleanUrl.contains("instagram.com") &&
-            !cleanUrl.contains("accountscenter.instagram.com") &&
-            !isAuthOrChallengePath(cleanUrl)
-
-        if (shouldCheckRedirect) {
-            val cookies = WebViewPrivacyController.readActiveCookies(url)
-            if (cookies.hasSessionId) {
-                hasRedirectedThisSession = true
-                navigateToInput(URL_TWO_FACTOR_DARK)
-            }
-        }
-    }
-
-    private fun isAuthOrChallengePath(lowerUrl: String): Boolean {
-        val blockedSegments = listOf(
-            "/accounts/login",
-            "/accounts/emailsignup",
-            "/accounts/signup",
-            "/challenge",
-            "/checkpoint",
-            "/consent",
-            "/suspended",
-            "/two_factor",
-            "/confirm",
-            "/birthday"
-        )
-        return blockedSegments.any { lowerUrl.contains(it) }
+        // Open 2FA is manual-only (triggered by clicking Open 2FA button), never auto-redirected.
+        if (url.isNullOrBlank()) return
     }
 
     fun reportPageError(description: String) {
@@ -770,18 +767,63 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun copyFacebookUid() {
+        val cookieUid = WebViewPrivacyController.extractFacebookUid(uiState.value.currentUrl)
+        if (cookieUid.isNotBlank()) {
+            copyToClipboard("Facebook UID", cookieUid)
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("FB UID Copied: $cookieUid"))
+            return
+        }
+        val wv = webViewRef
+        val current = uiState.value.currentUrl.lowercase()
+        if (wv != null && (current.contains("facebook.com") || current.contains("fb.com"))) {
+            wv.evaluateJavascript(
+                """
+                (function(){
+                  try{
+                    var m = document.cookie.match(/(?:^|;\s*)(?:c_user|i_user)=(\d+)/);
+                    if(m && m[1]) return m[1];
+                    if(window.require){
+                      try{
+                        var cu = window.require('CurrentUserInitialData');
+                        if(cu && cu.USER_ID && cu.USER_ID !== '0') return String(cu.USER_ID);
+                      }catch(e){}
+                    }
+                    var html = document.documentElement ? document.documentElement.innerHTML : '';
+                    var m2 = html.match(/"(?:USER_ID|actorID)"\s*:\s*"(\d{5,})"/);
+                    if(m2 && m2[1]) return m2[1];
+                  }catch(e){}
+                  return '';
+                })();
+                """.trimIndent()
+            ) { rawRes ->
+                val uid = rawRes?.trim()?.removeSurrounding("\"").orEmpty()
+                if (uid.isNotBlank() && uid != "0") {
+                    copyToClipboard("Facebook UID", uid)
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("FB UID Copied: $uid"))
+                } else {
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("No Facebook UID yet (login FB first)"))
+                }
+            }
+        } else {
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("No Facebook UID yet (login FB first)"))
+        }
+    }
+
     fun copyActiveCookies() {
         val snap = WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl)
         _transient.update { it.copy(activeCookiePreview = snap) }
         if (snap.rawCookieHeader.isNotBlank()) {
             copyToClipboard("JZ PRO Cookies", snap.rawCookieHeader)
-            _effects.tryEmit(
-                BrowserEffect.ShowTopStatus(
-                    if (snap.hasSessionId) "Live Cookies Copied" else "Cookies Copied"
-                )
-            )
+            val msg = when {
+                snap.platformHint == "Facebook" && snap.dsUserId.isNotBlank() ->
+                    "FB Cookies Copied (UID: ${snap.dsUserId})"
+                snap.hasSessionId -> "${snap.platformHint} Live Cookies Copied"
+                else -> "${snap.platformHint} Cookies Copied (${snap.cookieCount})"
+            }
+            _effects.tryEmit(BrowserEffect.ShowTopStatus(msg))
         } else {
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("No Instagram cookies yet"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("No cookies found on this site"))
         }
     }
 
@@ -829,19 +871,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleAutoTwoFactor() {
-        val next = !uiState.value.autoTwoFactorEnabled
-        hasRedirectedThisSession = false
-        viewModelScope.launch {
-            repository.setAutoTwoFactor(next)
-        }
-        if (next) {
-            val url = uiState.value.currentUrl
-            val cookies = WebViewPrivacyController.readActiveCookies(url)
-            if (cookies.hasSessionId && !url.contains("accountscenter.instagram.com", true)) {
-                hasRedirectedThisSession = true
-                navigateToInput(URL_TWO_FACTOR_DARK)
-            }
-        }
+        openTwoFactorManual()
     }
 
     fun selectBrowser(browserId: String, customUa: String? = null) {
@@ -1245,26 +1275,29 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun loginWithInstagramCookies(rawCookies: String, onSuccess: () -> Unit) {
-        val cookieMap = CookieInputParser.parseToMap(rawCookies)
-        if (cookieMap.isEmpty()) {
+    fun loginWithCookies(
+        rawCookies: String,
+        targetSite: CookieSiteTarget = CookieSiteTarget.AUTO,
+        onSuccess: () -> Unit
+    ) {
+        val parsed = CookieInputParser.parseRich(rawCookies)
+        if (parsed.entries.isEmpty()) {
             _effects.tryEmit(BrowserEffect.ShowTopStatus("Invalid cookies format"))
             return
         }
         hasRedirectedThisSession = false
         val wv = webViewRef
+        val currentUrlSnapshot = uiState.value.currentUrl
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
-            WebViewPrivacyController.injectInstagramCookies(cookieMap) {
-                val target = if (uiState.value.autoTwoFactorEnabled) {
-                    hasRedirectedThisSession = true
-                    URL_TWO_FACTOR_DARK
-                } else {
-                    "https://www.instagram.com/"
-                }
+            WebViewPrivacyController.injectCookiesUniversal(
+                parsed = parsed,
+                targetChoice = targetSite,
+                currentUrl = currentUrlSnapshot
+            ) { landingUrl ->
                 val activeWv = webViewRef
                 _transient.update {
                     it.copy(
-                        currentUrl = target,
+                        currentUrl = landingUrl,
                         urlInput = "",
                         pageError = null,
                         isSlowLoading = false,
@@ -1276,9 +1309,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 if (activeWv != null) {
                     activeWv.setNetworkAvailable(true)
                     activeWv.stopLoading()
-                    activeWv.loadUrl(target)
+                    activeWv.loadUrl(landingUrl)
                 }
                 restartLoadingWatchdog()
+                val hostLabel = runCatching { Uri.parse(landingUrl).host?.removePrefix("www.") }.getOrNull()
+                    ?: "Site"
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("Cookies Applied • Opening $hostLabel"))
                 onSuccess()
             }
         }

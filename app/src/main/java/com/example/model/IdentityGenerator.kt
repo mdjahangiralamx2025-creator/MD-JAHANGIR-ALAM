@@ -154,11 +154,41 @@ object ProxyParser {
     }
 }
 
+enum class CookieSiteTarget(val label: String) {
+    AUTO("Auto"),
+    INSTAGRAM("Instagram"),
+    FACEBOOK("Facebook"),
+    CURRENT_SITE("Current Site")
+}
+
+data class ParsedCookieEntry(
+    val name: String,
+    val value: String,
+    val domain: String = "",
+    val path: String = "/"
+)
+
+data class ParsedCookieSet(
+    val entries: List<ParsedCookieEntry>,
+    val detectedTarget: CookieSiteTarget,
+    val customDomain: String = ""
+) {
+    val cookieMap: Map<String, String>
+        get() = entries.associate { it.name to it.value }
+}
+
 object CookieInputParser {
     fun parseToMap(rawInput: String): Map<String, String> {
+        return parseRich(rawInput).cookieMap
+    }
+
+    fun parseRich(rawInput: String): ParsedCookieSet {
         val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return emptyMap()
-        val map = linkedMapOf<String, String>()
+        if (trimmed.isEmpty()) {
+            return ParsedCookieSet(emptyList(), CookieSiteTarget.AUTO)
+        }
+        val entries = mutableListOf<ParsedCookieEntry>()
+        val ignoredAttr = setOf("path", "domain", "expires", "max-age", "samesite", "secure", "httponly")
 
         if (trimmed.startsWith("[")) {
             runCatching {
@@ -167,32 +197,75 @@ object CookieInputParser {
                     val obj = arr.getJSONObject(i)
                     val name = obj.optString("name").trim()
                     val value = obj.optString("value").trim()
+                    val domain = obj.optString("domain", "").trim()
+                    val path = obj.optString("path", "/").trim().ifEmpty { "/" }
                     if (name.isNotEmpty() && value.isNotEmpty()) {
-                        map[name] = value
+                        entries.add(ParsedCookieEntry(name, value, domain, path))
                     }
                 }
             }
-            if (map.isNotEmpty()) return map
+            if (entries.isEmpty()) {
+                Regex("""\{([^}]*)\}""").findAll(trimmed).forEach { blockMatch ->
+                    val block = blockMatch.groupValues[1]
+                    fun jsonField(field: String): String {
+                        val m = Regex(""""$field"\s*:\s*"([^"]*)"""").find(block)
+                        return m?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    }
+                    val name = jsonField("name")
+                    val value = jsonField("value")
+                    val domain = jsonField("domain")
+                    val path = jsonField("path").ifEmpty { "/" }
+                    if (name.isNotEmpty() && value.isNotEmpty()) {
+                        entries.add(ParsedCookieEntry(name, value, domain, path))
+                    }
+                }
+            }
         }
 
-        trimmed
-            .replace("\r\n", ";")
-            .replace("\n", ";")
-            .split(";")
-            .forEach { part ->
-                val clean = part.trim()
-                val eq = clean.indexOf('=')
-                if (eq > 0) {
-                    val key = clean.substring(0, eq).trim()
-                    val value = clean.substring(eq + 1).trim()
-                    if (key.isNotEmpty() && !key.equals("Path", true) &&
-                        !key.equals("Domain", true) && !key.equals("Expires", true) &&
-                        !key.equals("Max-Age", true) && !key.equals("SameSite", true)
-                    ) {
-                        map[key] = value
+        if (entries.isEmpty()) {
+            trimmed
+                .replace("\r\n", ";")
+                .replace("\n", ";")
+                .split(";")
+                .forEach { part ->
+                    val clean = part.trim()
+                    val eq = clean.indexOf('=')
+                    if (eq > 0) {
+                        val key = clean.substring(0, eq).trim()
+                        val value = clean.substring(eq + 1).trim()
+                        if (key.isNotEmpty() && key.lowercase() !in ignoredAttr) {
+                            entries.add(ParsedCookieEntry(key, value))
+                        }
                     }
                 }
-            }
-        return map
+        }
+
+        if (entries.isEmpty()) {
+            return ParsedCookieSet(emptyList(), CookieSiteTarget.AUTO)
+        }
+
+        val domains = entries.mapNotNull { it.domain.trim().trimStart('.').lowercase().takeIf(String::isNotEmpty) }
+        val keysLower = entries.map { it.name.lowercase() }.toSet()
+
+        val hasFbDomain = domains.any { it.contains("facebook.com") || it.contains("fb.com") }
+        val hasIgDomain = domains.any { it.contains("instagram.com") }
+        val hasFbKeys = keysLower.contains("c_user") || keysLower.contains("xs") || keysLower.contains("i_user")
+        val hasIgKeys = keysLower.contains("sessionid") || keysLower.contains("ds_user_id") || keysLower.contains("rur")
+
+        val detectedTarget = when {
+            hasFbDomain || (hasFbKeys && !hasIgKeys) -> CookieSiteTarget.FACEBOOK
+            hasIgDomain || hasIgKeys -> CookieSiteTarget.INSTAGRAM
+            domains.isNotEmpty() -> CookieSiteTarget.CURRENT_SITE
+            else -> CookieSiteTarget.AUTO
+        }
+        val firstCustomDomain = domains.firstOrNull {
+            !it.contains("instagram.com") && !it.contains("facebook.com") && !it.contains("fb.com")
+        }.orEmpty()
+
+        return ParsedCookieSet(
+            entries = entries,
+            detectedTarget = detectedTarget,
+            customDomain = firstCustomDomain
+        )
     }
 }
