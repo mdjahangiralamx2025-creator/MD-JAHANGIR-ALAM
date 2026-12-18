@@ -70,11 +70,12 @@ object WebViewPrivacyController {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        webView.setBackgroundColor(Color.rgb(15, 23, 42))
+        webView.setBackgroundColor(Color.rgb(13, 17, 23))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             runCatching {
+                webView.settings.safeBrowsingEnabled = false
                 webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             }
         }
@@ -164,9 +165,7 @@ object WebViewPrivacyController {
                     ""
                 }
             }
-            nativeStealthMode && !desktopMode -> {
-                if (blockWebRtc) buildMinimalWebRtcIceGuardJs() else ""
-            }
+            nativeStealthMode && !desktopMode -> ""
             shieldEnabled -> {
                 val (_, majorVer) = resolveChromiumVersions(webView.context)
                 buildAntiCorrelationJs(

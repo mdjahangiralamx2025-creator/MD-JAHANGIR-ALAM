@@ -43,7 +43,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 data class BrowserUiState(
-    val urlInput: String = "https://www.instagram.com/",
+    val urlInput: String = "",
     val currentUrl: String = "https://www.instagram.com/",
     val pageTitle: String = "Instagram",
     val loadProgress: Int = 0,
@@ -110,7 +110,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     val effects = _effects.asSharedFlow()
 
     private data class TransientState(
-        val urlInput: String = "https://www.instagram.com/",
+        val urlInput: String = "",
         val currentUrl: String = "https://www.instagram.com/",
         val pageTitle: String = "Instagram",
         val loadProgress: Int = 0,
@@ -192,6 +192,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var networkChangeJob: Job? = null
     private var proxyValidationJob: Job? = null
     private var lastAutoReloadAtMs: Long = 0L
+    private var lastSilentIpCheckAtMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -280,7 +281,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
             }
             val wv = webViewRef
-            refreshExitIpSilently(delayMs = 150L)
+            refreshExitIpSilently(delayMs = 200L, force = true)
             val curWvUrl = wv?.url
             val isStuckOnBlank = curWvUrl.isNullOrBlank() ||
                 curWvUrl == "about:blank" ||
@@ -312,7 +313,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun refreshExitIpSilently(delayMs: Long = 0L) {
+    private fun refreshExitIpSilently(delayMs: Long = 0L, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastSilentIpCheckAtMs < 8_000L)) return
+        lastSilentIpCheckAtMs = now
         silentIpJob?.cancel()
         silentIpJob = viewModelScope.launch {
             if (delayMs > 0L) delay(delayMs)
@@ -422,7 +426,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             _transient.update {
                 it.copy(
                     currentUrl = targetUrl ?: it.currentUrl,
-                    urlInput = targetUrl ?: it.urlInput,
                     pageError = null,
                     isSlowLoading = false,
                     webViewEpoch = it.webViewEpoch + 1
@@ -447,7 +450,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         _transient.update {
             it.copy(
                 currentUrl = urlToLoad,
-                urlInput = urlToLoad,
                 pageError = null,
                 isSlowLoading = false,
                 loadProgress = 12,
@@ -500,10 +502,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun navigateToInput(raw: String = uiState.value.urlInput) {
+        if (raw.isBlank()) return
         val normalized = normalizeUrl(raw)
         _transient.update {
             it.copy(
-                urlInput = normalized,
+                urlInput = "",
                 currentUrl = normalized,
                 pageError = null,
                 isSlowLoading = false,
@@ -562,7 +565,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
             cur.copy(
                 currentUrl = nextUrl,
-                urlInput = nextUrl,
                 pageTitle = nextTitle,
                 loadProgress = progress,
                 isLoading = isLoading,
@@ -710,7 +712,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageError = null,
                 isSlowLoading = false,
                 currentUrl = cleanTarget,
-                urlInput = cleanTarget,
+                urlInput = "",
                 loadProgress = if (reloadAfter) 12 else 0,
                 isLoading = reloadAfter
             )
@@ -753,7 +755,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     _transient.update {
                         it.copy(
                             currentUrl = cleanTarget,
-                            urlInput = cleanTarget,
+                            urlInput = "",
                             pageError = null,
                             isSlowLoading = false,
                             loadProgress = 12,
@@ -763,7 +765,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     restartLoadingWatchdog()
                 }
-                refreshExitIpSilently(delayMs = 500L)
+                refreshExitIpSilently(delayMs = 800L)
             }
         }
     }
@@ -1263,7 +1265,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 _transient.update {
                     it.copy(
                         currentUrl = target,
-                        urlInput = target,
+                        urlInput = "",
                         pageError = null,
                         isSlowLoading = false,
                         loadProgress = 12,

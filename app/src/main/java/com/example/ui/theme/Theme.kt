@@ -8,12 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 private val JzDarkColorScheme = darkColorScheme(
-    primary = CyanPrimary,
-    onPrimary = ObsidianBg,
+    primary = BrandBlue,
+    onPrimary = TextPrimary,
     primaryContainer = CyanContainer,
     onPrimaryContainer = CyanPrimary,
-    secondary = CoralAccent,
-    onSecondary = TextPrimary,
+    secondary = CyanPrimary,
+    onSecondary = ObsidianBg,
     tertiary = EmeraldLive,
     background = ObsidianBg,
     onBackground = TextPrimary,

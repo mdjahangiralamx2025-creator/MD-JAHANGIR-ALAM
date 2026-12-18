@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">JZ PRO</string>
     <string name="subtitle_multi_browser">MULTI-SESSION BROWSER</string>
-    <string name="url_hint">Search or enter URL (instagram.com)</string>
+    <string name="url_hint">Search or enter URL...</string>
     <string name="action_go">Search or Go</string>
     <string name="action_delete_data">Delete Data</string>
     <string name="action_copy_cookies">Copy Cookies</string>
