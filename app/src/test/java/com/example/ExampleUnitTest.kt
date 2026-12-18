@@ -19,11 +19,22 @@ class ExampleUnitTest {
 
   @Test
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
-    assertEquals(10, DeviceProfileCatalog.browsers.size)
-    assertEquals(20, DeviceProfileCatalog.phones.size)
+    assertEquals(24, DeviceProfileCatalog.browsers.size)
+    assertEquals(51, DeviceProfileCatalog.phones.size)
     val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13_pro")
     assertEquals("Firefox • Redmi Note 13 Pro", profile.name)
     assertTrue(profile.mobileUserAgent.contains("Firefox/"))
+
+    val kiwi = DeviceProfileCatalog.buildProfile("kiwi", "huawei_pura70")
+    assertEquals("Kiwi • Huawei Pura 70", kiwi.name)
+    assertTrue(kiwi.mobileUserAgent.contains("HBN-LX9"))
+
+    val quetta = DeviceProfileCatalog.buildProfile("quetta", "s25_ultra")
+    assertEquals("Quetta • Galaxy S25 Ultra", quetta.name)
+
+    val lemur = DeviceProfileCatalog.buildProfile("lemur", "ipad_pro_m4")
+    assertEquals("iPad", lemur.platform)
+    assertTrue(lemur.mobileUserAgent.contains("iPad;"))
   }
 
   @Test

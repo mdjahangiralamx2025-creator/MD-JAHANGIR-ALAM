@@ -657,7 +657,29 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goHome() {
-        navigateToInput("https://www.instagram.com/")
+        val wv = webViewRef
+        _transient.update {
+            it.copy(
+                urlInput = "",
+                currentUrl = URL_IG_HOME,
+                pageError = null,
+                isSlowLoading = false,
+                canGoBack = false,
+                canGoForward = false,
+                loadProgress = 12,
+                isLoading = true
+            )
+        }
+        restartLoadingWatchdog()
+        if (wv != null) {
+            wv.setNetworkAvailable(true)
+            wv.stopLoading()
+            wv.scrollTo(0, 0)
+            wv.clearHistory()
+            wv.loadUrl(URL_IG_HOME)
+        } else {
+            _effects.tryEmit(BrowserEffect.LoadUrl(URL_IG_HOME))
+        }
     }
 
     fun reloadFast() {

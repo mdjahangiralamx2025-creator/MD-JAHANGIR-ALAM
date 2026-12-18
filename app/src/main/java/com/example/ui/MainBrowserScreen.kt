@@ -59,7 +59,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -73,7 +72,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageAccounts
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -462,10 +460,8 @@ fun MainBrowserScreen(
                                             if (System.currentTimeMillis() - recoveryStartedAtMs > 10_000L) {
                                                 autoRecoveryAttempts = 0
                                             }
-                                            if (url != lastMainHttpUrl) {
-                                                lastMainHttpStatus = 0
-                                                lastMainHttpUrl = ""
-                                            }
+                                            lastMainHttpStatus = 0
+                                            lastMainHttpUrl = ""
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -1436,7 +1432,8 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = "IG",
-                            icon = Icons.Rounded.PhotoCamera,
+                            icon = Icons.Rounded.Public,
+                            drawableLogoRes = R.drawable.ic_logo_instagram,
                             bgColor = BtnIg,
                             tag = "btn_ig_home",
                             onClick = onOpenIg,
@@ -1445,6 +1442,7 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = "FB",
                             icon = Icons.Rounded.Public,
+                            drawableLogoRes = R.drawable.ic_logo_facebook,
                             bgColor = BtnFb,
                             tag = "btn_fb_home",
                             onClick = onOpenFb,
@@ -1452,7 +1450,8 @@ private fun TopBrowserDock(
                         )
                         GridActionPill(
                             label = "FB UID",
-                            icon = Icons.Rounded.Badge,
+                            icon = Icons.Rounded.Public,
+                            drawableLogoRes = R.drawable.ic_logo_fb_uid,
                             bgColor = BtnFbUid,
                             tag = "btn_fb_uid",
                             onClick = onCopyFbUid,
@@ -1601,14 +1600,14 @@ private fun GridActionPill(
                 Image(
                     painter = painterResource(drawableLogoRes),
                     contentDescription = label,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = Color.White,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(13.dp)
                 )
             }
             Spacer(Modifier.height(1.dp))

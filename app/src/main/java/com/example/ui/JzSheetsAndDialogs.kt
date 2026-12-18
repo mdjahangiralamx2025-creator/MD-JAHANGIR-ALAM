@@ -707,8 +707,8 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            // Real Web Browsers Only (10 real browsers in 2-column grid with logos)
-            Text("Select Browser", style = MaterialTheme.typography.titleSmall)
+            // Real Web Browsers (all with real logos)
+            Text("Select Browser (${DeviceProfileCatalog.browsers.size} Browsers)", style = MaterialTheme.typography.titleSmall)
             val browserRows = remember { DeviceProfileCatalog.browsers.chunked(2) }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 browserRows.forEach { rowItems ->
