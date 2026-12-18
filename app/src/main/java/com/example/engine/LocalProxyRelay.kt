@@ -236,7 +236,7 @@ object LocalProxyRelay {
 
     fun probeTunnelHandshake(
         spec: RelayUpstreamSpec,
-        targetHost: String = "api.ipify.org",
+        targetHost: String = "www.instagram.com",
         targetPort: Int = 443
     ) {
         openTunnelToTarget(spec, targetHost, targetPort).use { /* Handshake + CONNECT/SOCKS5 verified */ }
@@ -258,6 +258,17 @@ object LocalProxyRelay {
         val chosen = all?.firstOrNull { it is Inet4Address } ?: all?.firstOrNull()
         return if (chosen != null) InetSocketAddress(chosen, port) else InetSocketAddress(host, port)
     }
+
+    private fun resolveTargetIpv4Bytes(host: String): ByteArray? {
+        return runCatching {
+            InetAddress.getAllByName(host).firstOrNull { it is Inet4Address }?.address
+        }.getOrNull()
+    }
+
+    private class Socks5ConnectException(
+        val replyCode: Int,
+        message: String
+    ) : IOException(message)
 
     private fun openUpstreamProxySocket(spec: RelayUpstreamSpec): Socket {
         val raw = Socket()
@@ -315,6 +326,26 @@ object LocalProxyRelay {
         targetHost: String,
         targetPort: Int
     ): Socket {
+        val literalIpv4 = parseIpv4Literal(targetHost)
+        return try {
+            openSocks5Attempt(proxy, targetHost, targetPort, literalIpv4)
+        } catch (e: Socks5ConnectException) {
+            if (literalIpv4 == null && e.replyCode in setOf(0x01, 0x03, 0x04)) {
+                val resolvedIpv4 = resolveTargetIpv4Bytes(targetHost)
+                if (resolvedIpv4 != null) {
+                    return openSocks5Attempt(proxy, targetHost, targetPort, resolvedIpv4)
+                }
+            }
+            throw e
+        }
+    }
+
+    private fun openSocks5Attempt(
+        proxy: ProxyItem,
+        targetHost: String,
+        targetPort: Int,
+        ipv4Override: ByteArray?
+    ): Socket {
         val sock = Socket()
         sock.tcpNoDelay = true
         sock.connect(resolveBestSocketAddress(proxy.host, proxy.port), 4_500)
@@ -365,14 +396,13 @@ object LocalProxyRelay {
                 else -> throw IOException("Unsupported SOCKS5 auth method: $selectedMethod")
             }
 
-            val ipv4Literal = parseIpv4Literal(targetHost)
-            val req = if (ipv4Literal != null) {
+            val req = if (ipv4Override != null) {
                 ByteArray(10).apply {
                     this[0] = 0x05
                     this[1] = 0x01 // CONNECT
                     this[2] = 0x00
                     this[3] = 0x01 // IPv4
-                    System.arraycopy(ipv4Literal, 0, this, 4, 4)
+                    System.arraycopy(ipv4Override, 0, this, 4, 4)
                     this[8] = ((targetPort shr 8) and 0xFF).toByte()
                     this[9] = (targetPort and 0xFF).toByte()
                 }
@@ -410,7 +440,7 @@ object LocalProxyRelay {
                     0x06 -> "TTL expired"
                     else -> "Error code $rep"
                 }
-                throw IOException("SOCKS5 tunnel failed: $reason")
+                throw Socks5ConnectException(rep, "SOCKS5 tunnel failed: $reason")
             }
 
             val atyp = replyHeader[3].toInt() and 0xFF

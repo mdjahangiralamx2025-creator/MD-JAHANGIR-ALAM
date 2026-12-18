@@ -39,6 +39,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -352,6 +353,7 @@ fun MainBrowserScreen(
                                     viewModel.attachWebView(this)
                                     webViewClient = object : WebViewClient() {
                                         private var lastMainHttpStatus = 0
+                                        private var lastMainHttpUrl = ""
 
                                         private fun isInternalOrBlank(url: String?): Boolean {
                                             val u = url.orEmpty()
@@ -384,7 +386,10 @@ fun MainBrowserScreen(
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
                                             }
-                                            lastMainHttpStatus = 0
+                                            if (url != lastMainHttpUrl) {
+                                                lastMainHttpStatus = 0
+                                                lastMainHttpUrl = ""
+                                            }
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -418,6 +423,8 @@ fun MainBrowserScreen(
                                                 return
                                             }
                                             val httpCode = lastMainHttpStatus
+                                            lastMainHttpStatus = 0
+                                            lastMainHttpUrl = ""
                                             view.evaluateJavascript(
                                                 "(function(){var t=(document.title||'').toLowerCase();var d=(document.body?document.body.innerText:'');var dl=d.toLowerCase();if(t.indexOf('not available')!==-1||dl.indexOf('err_http_response_code_failure')!==-1||dl.indexOf('webpage not available')!==-1||(d.trim().length===0&&$httpCode>=400)){return 'ERR';}return 'OK';})()"
                                             ) { rawRes ->
@@ -496,6 +503,7 @@ fun MainBrowserScreen(
                                                 if (!isInternalOrBlank(failingUrl) && errorResponse.statusCode >= 400) {
                                                     val statusCode = errorResponse.statusCode
                                                     lastMainHttpStatus = statusCode
+                                                    lastMainHttpUrl = failingUrl
                                                     view.postDelayed({
                                                         if (viewModel.uiState.value.pageError != null) return@postDelayed
                                                         val curUrl = view.url.orEmpty()
@@ -764,27 +772,40 @@ fun MainBrowserScreen(
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                     ) {
-                                        Button(onClick = {
-                                            viewModel.clearPageError()
-                                            viewModel.reloadFast()
-                                        }) {
-                                            Text("Retry", maxLines = 1, softWrap = false)
+                                        val compactPad = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        Button(
+                                            onClick = {
+                                                viewModel.clearPageError()
+                                                viewModel.reloadFast()
+                                            },
+                                            contentPadding = compactPad
+                                        ) {
+                                            Text("Retry", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                         }
-                                        OutlinedButton(onClick = {
-                                            viewModel.clearPageError()
-                                            viewModel.navigateToInput("https://www.instagram.com/accounts/emailsignup/")
-                                        }) {
-                                            Text("Sign Up", maxLines = 1, softWrap = false)
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.clearPageError()
+                                                viewModel.navigateToInput("https://www.instagram.com/accounts/emailsignup/")
+                                            },
+                                            contentPadding = compactPad
+                                        ) {
+                                            Text("Sign Up", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                         }
                                         if (uiState.proxyEnabled) {
-                                            OutlinedButton(onClick = { viewModel.disableProxyNow() }) {
-                                                Text("Proxy OFF", maxLines = 1, softWrap = false)
+                                            OutlinedButton(
+                                                onClick = { viewModel.disableProxyNow() },
+                                                contentPadding = compactPad
+                                            ) {
+                                                Text("Proxy OFF", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                             }
                                         } else {
-                                            OutlinedButton(onClick = { showProxySheet = true }) {
-                                                Text("Use Proxy", maxLines = 1, softWrap = false)
+                                            OutlinedButton(
+                                                onClick = { showProxySheet = true },
+                                                contentPadding = compactPad
+                                            ) {
+                                                Text("Use Proxy", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }

@@ -21,6 +21,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 
 data class ProxyApplyResult(
@@ -157,11 +158,20 @@ object ProxyNetworkEngine {
                 RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false),
                 RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTPS), useTlsUpstream = true)
             )
-            ProxyScheme.HTTPS -> listOf(
-                RelayUpstreamSpec(proxy, useTlsUpstream = true),
-                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false),
-                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false)
-            )
+            ProxyScheme.HTTPS -> if (proxy.port in setOf(443, 8443, 4443)) {
+                listOf(
+                    RelayUpstreamSpec(proxy, useTlsUpstream = true),
+                    RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false),
+                    RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false)
+                )
+            } else {
+                // Most HTTP/HTTPS proxies on non-443 ports use plain HTTP CONNECT for HTTPS tunneling
+                listOf(
+                    RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false),
+                    RelayUpstreamSpec(proxy, useTlsUpstream = true),
+                    RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false)
+                )
+            }
             ProxyScheme.SOCKS5 -> listOf(
                 RelayUpstreamSpec(proxy, useTlsUpstream = false),
                 RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false)
@@ -169,11 +179,12 @@ object ProxyNetworkEngine {
         }
 
         val start = System.currentTimeMillis()
-        var firstError = "Proxy connection failed"
+        var bestError = "Proxy connection failed"
+        var hasBestError = false
 
         for ((idx, spec) in candidates.withIndex()) {
             try {
-                LocalProxyRelay.probeTunnelHandshake(spec, "api.ipify.org", 443)
+                LocalProxyRelay.probeTunnelHandshake(spec, "www.instagram.com", 443)
                 return ProbeOutcome(
                     spec = spec,
                     latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
@@ -185,16 +196,22 @@ object ProxyNetworkEngine {
                 )
             } catch (e: SocketTimeoutException) {
                 val err = "Wrong or Dead Proxy (Timed out)"
-                if (idx == 0) firstError = err
+                if (!hasBestError) {
+                    bestError = err
+                }
                 // Don't waste extra time probing other schemes if TCP itself timed out
                 return ProbeOutcome(
                     latencyMs = System.currentTimeMillis() - start,
-                    error = firstError
+                    error = bestError
                 )
             } catch (e: Exception) {
                 val msg = e.localizedMessage.orEmpty()
                 val friendly = formatProxyException(e)
-                if (idx == 0) firstError = friendly
+                val isSsl = isSslError(e, msg)
+                if (!hasBestError || (!isSsl && bestError.contains("SSL", ignoreCase = true))) {
+                    bestError = friendly
+                    hasBestError = true
+                }
                 // Auth (407) or Connection Refused won't pass on another protocol either — fail immediately
                 if (msg.contains("407") ||
                     msg.contains("Username or Password", ignoreCase = true) ||
@@ -211,7 +228,7 @@ object ProxyNetworkEngine {
 
         return ProbeOutcome(
             latencyMs = System.currentTimeMillis() - start,
-            error = firstError
+            error = bestError
         )
     }
 
@@ -251,6 +268,13 @@ object ProxyNetworkEngine {
         }
     }
 
+    private fun isSslError(e: Throwable, msg: String): Boolean {
+        return e is SSLException ||
+            msg.contains("CertPathValidatorException", ignoreCase = true) ||
+            msg.contains("Trust anchor", ignoreCase = true) ||
+            msg.contains("SSLHandshake", ignoreCase = true)
+    }
+
     private fun formatProxyException(e: Exception): String {
         return when (e) {
             is UnknownHostException -> "Wrong Proxy Host (Server not found)"
@@ -258,8 +282,15 @@ object ProxyNetworkEngine {
             else -> {
                 val msg = e.localizedMessage.orEmpty()
                 when {
+                    isSslError(e, msg) ->
+                        "Proxy SSL untrusted — try HTTP or SOCKS5 mode (or tap Force ON)"
                     msg.contains("407") || msg.contains("Username or Password", ignoreCase = true) ->
                         "Wrong Proxy Username or Password (407)"
+                    msg.contains("502") ->
+                        "Proxy returned HTTP 502 (Blocked or offline — try Force ON)"
+                    msg.contains("Network unreachable", ignoreCase = true) ||
+                        msg.contains("Host unreachable", ignoreCase = true) ->
+                        "Proxy network unreachable — check proxy/internet or tap Force ON"
                     msg.contains("ECONNREFUSED") || msg.contains("refused", ignoreCase = true) ->
                         "Wrong Proxy Port or Server Refused"
                     else -> msg.ifBlank { "Incorrect or Dead Proxy" }
