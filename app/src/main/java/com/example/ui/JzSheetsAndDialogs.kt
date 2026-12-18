@@ -81,6 +81,7 @@ import com.example.R
 import com.example.model.CookieInputParser
 import com.example.model.DeviceProfileCatalog
 import com.example.model.ProxyItem
+import com.example.model.ProxyParser
 import com.example.model.ProxyScheme
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.BtnProxyOn
@@ -115,7 +116,9 @@ fun ProxyManagerSheet(
     onDeleteProxy: (String) -> Unit,
     onClearAll: () -> Unit,
     onCheckCurrentIp: () -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onCancelValidation: () -> Unit,
+    onForceConnect: (ProxyScheme, String, String, String, String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -284,8 +287,22 @@ fun ProxyManagerSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = host,
-                    onValueChange = { host = it; onClearError() },
-                    label = { Text("Server / Host") },
+                    onValueChange = { typed ->
+                        val parsed = if (typed.contains(":") || typed.contains("@") || typed.contains(" ")) {
+                            ProxyParser.parseSingle(typed.trim(), scheme)
+                        } else null
+                        if (parsed != null) {
+                            scheme = parsed.scheme
+                            host = parsed.host
+                            port = parsed.port.toString()
+                            if (parsed.username.isNotBlank()) username = parsed.username
+                            if (parsed.password.isNotBlank()) password = parsed.password
+                        } else {
+                            host = typed
+                        }
+                        onClearError()
+                    },
+                    label = { Text("Server / Host (or paste host:port:user:pass)") },
                     singleLine = true,
                     trailingIcon = if (host.isNotEmpty()) {
                         {
@@ -352,27 +369,55 @@ fun ProxyManagerSheet(
                 )
             }
 
-            Button(
-                onClick = { onVerifyAndStart(scheme, host, port, username, password) },
-                enabled = !isValidatingProxy,
-                colors = ButtonDefaults.buttonColors(containerColor = BtnProxyOn),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("verify_start_proxy_btn")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Button(
+                    onClick = { onVerifyAndStart(scheme, host, port, username, password) },
+                    enabled = !isValidatingProxy,
+                    colors = ButtonDefaults.buttonColors(containerColor = BtnProxyOn),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("verify_start_proxy_btn")
+                ) {
+                    if (isValidatingProxy) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Testing Proxy...")
+                    } else {
+                        Icon(Icons.Rounded.VpnLock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Verify & Start Proxy", fontWeight = FontWeight.Bold)
+                    }
+                }
                 if (isValidatingProxy) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Testing Proxy...")
-                } else {
-                    Icon(Icons.Rounded.VpnLock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Verify & Start Proxy", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = onCancelValidation,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("cancel_proxy_test_btn")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+
+            if (!proxyValidationError.isNullOrBlank() && host.isNotBlank() && port.isNotBlank() && !isValidatingProxy) {
+                OutlinedButton(
+                    onClick = { onForceConnect(scheme, host, port, username, password) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("force_connect_proxy_btn")
+                ) {
+                    Text("Connect Without Testing (Force ON)")
                 }
             }
 

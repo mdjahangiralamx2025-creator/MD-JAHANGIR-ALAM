@@ -783,8 +783,8 @@ fun MainBrowserScreen(
                                                 Text("Proxy OFF", maxLines = 1, softWrap = false)
                                             }
                                         } else {
-                                            OutlinedButton(onClick = { viewModel.checkCurrentExitIp() }) {
-                                                Text("Check IP", maxLines = 1, softWrap = false)
+                                            OutlinedButton(onClick = { showProxySheet = true }) {
+                                                Text("Use Proxy", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -866,7 +866,13 @@ fun MainBrowserScreen(
             onDeleteProxy = viewModel::deleteProxy,
             onClearAll = viewModel::clearAllProxies,
             onCheckCurrentIp = { viewModel.checkCurrentExitIp() },
-            onClearError = viewModel::clearProxyValidationError
+            onClearError = viewModel::clearProxyValidationError,
+            onCancelValidation = viewModel::cancelProxyValidation,
+            onForceConnect = { scheme, host, port, user, pass ->
+                viewModel.forceStartProxy(scheme, host, port, user, pass) {
+                    showProxySheet = false
+                }
+            }
         )
     }
 
@@ -986,10 +992,10 @@ private fun TopBrowserDock(
                             .clickable(onClick = onOpenDeviceSheet)
                             .testTag("session_badge")
                     ) {
-                        val modeLabel = if (uiState.nativeStealthMode && !uiState.desktopMode) {
-                            "Real Stealth"
-                        } else {
-                            uiState.selectedDevice.name
+                        val modeLabel = when {
+                            uiState.selectedDevice.isCustom -> "Custom UA"
+                            uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"
+                            else -> uiState.selectedDevice.name
                         }
                         Text(
                             text = "${BuildConfig.VERSION_NAME} • $modeLabel • ${uiState.virtualIdentity.virtualMac.takeLast(5)}",

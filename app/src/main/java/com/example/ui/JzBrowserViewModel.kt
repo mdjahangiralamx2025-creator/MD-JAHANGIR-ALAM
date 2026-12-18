@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 data class BrowserUiState(
@@ -188,6 +189,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastNetworkSignature: String = ""
     private var loadingWatchdogJob: Job? = null
     private var silentIpJob: Job? = null
+    private var networkChangeJob: Job? = null
+    private var proxyValidationJob: Job? = null
+    private var lastAutoReloadAtMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -259,6 +263,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         knownCaps: NetworkCapabilities? = null
     ) {
         val caps = knownCaps ?: runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
         val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         val sig = "${network}_${hasVpn}"
         if (sig == lastNetworkSignature) return
@@ -266,9 +271,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         lastNetworkSignature = sig
         if (isFirstEvent) return
 
-        viewModelScope.launch {
-            // Settle time for Android VPN/network routing table and DNS switch
-            delay(500L)
+        networkChangeJob?.cancel()
+        networkChangeJob = viewModelScope.launch {
+            // Debounce VPN/network routing transitions so Instagram never receives duplicate burst hits
+            delay(650L)
             val state = uiState.value
             if (!state.proxyEnabled) {
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
@@ -284,7 +290,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             val isStuckOnBlank = curWvUrl.isNullOrBlank() ||
                 curWvUrl == "about:blank" ||
                 curWvUrl.startsWith("https://jzpro.local", ignoreCase = true)
-            if (wv != null && (state.pageError != null || state.isLoading || isStuckOnBlank)) {
+            val now = System.currentTimeMillis()
+            if (wv != null &&
+                (now - lastAutoReloadAtMs > 1_500L) &&
+                (state.pageError != null || state.isLoading || isStuckOnBlank)
+            ) {
+                lastAutoReloadAtMs = now
                 _transient.update {
                     it.copy(
                         pageError = null,
@@ -320,6 +331,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
         loadingWatchdogJob?.cancel()
         silentIpJob?.cancel()
+        networkChangeJob?.cancel()
+        proxyValidationJob?.cancel()
         runCatching {
             val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             networkCallback?.let { cm?.unregisterNetworkCallback(it) }
@@ -471,7 +484,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val state = uiState.value
         refreshExitIpSilently(delayMs = 250L)
-        if (state.pageError != null || state.isSlowLoading) {
+        val now = System.currentTimeMillis()
+        if ((state.pageError != null || state.isSlowLoading) && (now - lastAutoReloadAtMs > 1_500L)) {
+            lastAutoReloadAtMs = now
             viewModelScope.launch {
                 if (!state.proxyEnabled) {
                     ProxyNetworkEngine.applyWebViewProxy(null, false)
@@ -936,6 +951,49 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         _transient.update { it.copy(proxyValidationError = null) }
     }
 
+    fun cancelProxyValidation() {
+        proxyValidationJob?.cancel()
+        proxyValidationJob = null
+        _transient.update {
+            it.copy(
+                isValidatingProxy = false,
+                proxyValidationError = "Cancelled proxy check"
+            )
+        }
+    }
+
+    private fun buildCandidateProxy(
+        scheme: ProxyScheme,
+        host: String,
+        portText: String,
+        username: String,
+        password: String
+    ): ProxyItem? {
+        val rawHost = host.trim()
+        val parsedFromHost = if (rawHost.contains(":") || rawHost.contains("@") || rawHost.contains(" ")) {
+            ProxyParser.parseSingle(rawHost, scheme)
+        } else null
+
+        if (parsedFromHost != null) {
+            return parsedFromHost.copy(
+                username = username.trim().ifBlank { parsedFromHost.username },
+                password = password.trim().ifBlank { parsedFromHost.password }
+            )
+        }
+
+        val port = portText.trim().toIntOrNull()
+        if (rawHost.isEmpty() || port == null || port !in 1..65535) {
+            return null
+        }
+        return ProxyItem(
+            scheme = scheme,
+            host = rawHost,
+            port = port,
+            username = username.trim(),
+            password = password.trim()
+        )
+    }
+
     fun verifyAndStartProxy(
         scheme: ProxyScheme,
         host: String,
@@ -944,22 +1002,61 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         password: String,
         onConnected: () -> Unit = {}
     ) {
-        val cleanHost = host.trim()
-        val port = portText.trim().toIntOrNull()
-        if (cleanHost.isEmpty() || port == null || port !in 1..65535) {
+        val candidate = buildCandidateProxy(scheme, host, portText, username, password)
+        if (candidate == null) {
             _transient.update {
-                it.copy(proxyValidationError = "Wrong or incorrect proxy! Enter valid Server Host and Port (1-65535).")
+                it.copy(proxyValidationError = "Enter valid Host & Port (1-65535), or paste host:port:user:pass.")
             }
             return
         }
-        val candidate = ProxyItem(
-            scheme = scheme,
-            host = cleanHost,
-            port = port,
-            username = username.trim(),
-            password = password.trim()
-        )
         verifyAndActivateProxyItem(candidate, addToSaved = true, onConnected = onConnected)
+    }
+
+    fun forceStartProxy(
+        scheme: ProxyScheme,
+        host: String,
+        portText: String,
+        username: String,
+        password: String,
+        onConnected: () -> Unit = {}
+    ) {
+        val candidate = buildCandidateProxy(scheme, host, portText, username, password)
+        if (candidate == null) {
+            _transient.update {
+                it.copy(proxyValidationError = "Enter valid Host & Port (1-65535) first.")
+            }
+            return
+        }
+        proxyValidationJob?.cancel()
+        proxyValidationJob = viewModelScope.launch {
+            _transient.update { it.copy(isValidatingProxy = false, proxyValidationError = null) }
+            val currentList = uiState.value.proxies
+            val existingIdx = currentList.indexOfFirst {
+                it.host.equals(candidate.host, true) && it.port == candidate.port && it.scheme == candidate.scheme
+            }
+            val savedId = if (existingIdx >= 0) currentList[existingIdx].id else candidate.id
+            val finalProxy = candidate.copy(id = savedId, isAlive = true)
+            val newList = if (existingIdx >= 0) {
+                currentList.mapIndexed { idx, item -> if (idx == existingIdx) finalProxy else item }
+            } else {
+                listOf(finalProxy) + currentList
+            }
+            repository.saveProxies(newList, savedId, updateActive = true)
+            repository.setProxyState(true, savedId)
+            val applyRes = ProxyNetworkEngine.applyWebViewProxy(finalProxy, true)
+            _transient.update {
+                it.copy(
+                    proxyValidationError = if (applyRes.success) null else applyRes.message,
+                    lastExitIp = finalProxy.host,
+                    pageError = null
+                )
+            }
+            if (applyRes.success) {
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("Proxy ON: ${finalProxy.host}:${finalProxy.port}"))
+                reloadCurrentOrLoad(targetUrl = null)
+                onConnected()
+            }
+        }
     }
 
     fun verifyAndActivateProxyItem(
@@ -967,12 +1064,20 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         addToSaved: Boolean = false,
         onConnected: () -> Unit = {}
     ) {
-        if (_transient.value.isValidatingProxy) return
-        viewModelScope.launch {
+        proxyValidationJob?.cancel()
+        proxyValidationJob = viewModelScope.launch {
             _transient.update { it.copy(isValidatingProxy = true, proxyValidationError = null) }
-            val checkRes: ProxyCheckResult = ProxyNetworkEngine.checkExitIp(proxy)
+            val checkRes: ProxyCheckResult = withTimeoutOrNull(11_000L) {
+                ProxyNetworkEngine.checkExitIp(proxy)
+            } ?: ProxyCheckResult(
+                success = false,
+                latencyMs = 11_000L,
+                error = "Wrong or Dead Proxy (Timed out after 11s)"
+            )
 
-            val updatedProxy = proxy.copy(
+            val resolvedScheme = checkRes.detectedScheme ?: proxy.scheme
+            val effectiveProxy = proxy.copy(scheme = resolvedScheme)
+            val updatedProxy = effectiveProxy.copy(
                 isAlive = checkRes.success,
                 lastTestedIp = checkRes.ipAddress,
                 lastLatencyMs = checkRes.latencyMs
@@ -980,7 +1085,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
             val currentList = uiState.value.proxies
             val existingIdx = currentList.indexOfFirst {
-                it.host.equals(proxy.host, true) && it.port == proxy.port && it.scheme == proxy.scheme
+                it.host.equals(proxy.host, true) && it.port == proxy.port &&
+                    (it.scheme == proxy.scheme || it.scheme == resolvedScheme)
             }
             val newList = when {
                 existingIdx >= 0 -> currentList.mapIndexed { idx, item ->
@@ -1018,6 +1124,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             if (applyRes.success) {
+                val badge = if (checkRes.tunnelVerifiedOnly) {
+                    "Proxy ON (${resolvedScheme.label})"
+                } else {
+                    "Proxy ON: ${checkRes.ipAddress}"
+                }
+                _effects.tryEmit(BrowserEffect.ShowTopStatus(badge))
                 reloadCurrentOrLoad(targetUrl = null)
                 onConnected()
             }

@@ -61,6 +61,21 @@ class ExampleUnitTest {
     assertEquals(ProxyScheme.SOCKS5, p2!!.scheme)
     assertEquals("proxy.example.com", p2.host)
     assertEquals(1080, p2.port)
+
+    val p3 = ProxyParser.parseSingle("10.0.0.5:3128@user3:pass3", ProxyScheme.SOCKS5)
+    assertNotNull(p3)
+    assertEquals(ProxyScheme.SOCKS5, p3!!.scheme)
+    assertEquals("10.0.0.5", p3.host)
+    assertEquals(3128, p3.port)
+    assertEquals("user3", p3.username)
+    assertEquals("pass3", p3.password)
+
+    val p4 = ProxyParser.parseSingle("45.10.20.30 9000 usr4 pwd4")
+    assertNotNull(p4)
+    assertEquals("45.10.20.30", p4!!.host)
+    assertEquals(9000, p4.port)
+    assertEquals("usr4", p4.username)
+    assertEquals("pwd4", p4.password)
   }
 
   @Test

@@ -10,7 +10,9 @@ import com.example.model.ProxyScheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -30,7 +32,9 @@ data class ProxyCheckResult(
     val success: Boolean,
     val ipAddress: String = "",
     val latencyMs: Long = 0L,
-    val error: String = ""
+    val error: String = "",
+    val detectedScheme: ProxyScheme? = null,
+    val tunnelVerifiedOnly: Boolean = false
 )
 
 object ProxyNetworkEngine {
@@ -49,9 +53,7 @@ object ProxyNetworkEngine {
 
     private val ipEndpoints = listOf(
         "https://api.ipify.org",
-        "https://icanhazip.com",
-        "https://checkip.amazonaws.com",
-        "https://ifconfig.me/ip"
+        "https://icanhazip.com"
     )
 
     suspend fun applyWebViewProxy(proxy: ProxyItem?, enabled: Boolean): ProxyApplyResult {
@@ -116,39 +118,101 @@ object ProxyNetworkEngine {
             )
         }
 
-        if (proxy.scheme == ProxyScheme.HTTPS) {
-            val tlsResult = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = true))
-            if (tlsResult.success) {
-                tlsUpstreamCache[cacheKey(proxy)] = true
-                return@withContext tlsResult
-            }
-            val plainConnectResult = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = false))
-            if (plainConnectResult.success) {
-                tlsUpstreamCache[cacheKey(proxy)] = false
-                return@withContext plainConnectResult
-            }
-            return@withContext plainConnectResult
+        val probeSpec = probeWorkingTunnelSpec(proxy)
+        if (probeSpec.spec == null) {
+            return@withContext ProxyCheckResult(
+                success = false,
+                latencyMs = probeSpec.latencyMs,
+                error = probeSpec.error
+            )
         }
 
-        if (proxy.scheme == ProxyScheme.HTTP) {
-            val plainResult = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = false))
-            if (plainResult.success) {
-                tlsUpstreamCache[cacheKey(proxy)] = false
-                return@withContext plainResult
-            }
-            // If not an auth (407) or DNS/refused failure, also check if upstream expects TLS-to-proxy
-            val errLower = plainResult.error.lowercase()
-            if (!errLower.contains("407") && !errLower.contains("refused") && !errLower.contains("not found")) {
-                val tlsFallback = executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = true))
-                if (tlsFallback.success) {
-                    tlsUpstreamCache[cacheKey(proxy)] = true
-                    return@withContext tlsFallback
+        val workingSpec = probeSpec.spec
+        tlsUpstreamCache[cacheKey(workingSpec.proxy)] = workingSpec.useTlsUpstream
+        val ipCheck = executeIpCheck(workingSpec)
+        if (ipCheck.success) {
+            return@withContext ipCheck.copy(detectedScheme = workingSpec.proxy.scheme)
+        }
+
+        // Tunnel + auth already succeeded — allow activation even if IP-echo sites were blocked on this exit IP
+        return@withContext ProxyCheckResult(
+            success = true,
+            ipAddress = workingSpec.proxy.host,
+            latencyMs = probeSpec.latencyMs,
+            detectedScheme = workingSpec.proxy.scheme,
+            tunnelVerifiedOnly = true
+        )
+    }
+
+    private data class ProbeOutcome(
+        val spec: RelayUpstreamSpec? = null,
+        val latencyMs: Long = 0L,
+        val error: String = ""
+    )
+
+    private fun probeWorkingTunnelSpec(proxy: ProxyItem): ProbeOutcome {
+        val candidates = when (proxy.scheme) {
+            ProxyScheme.HTTP -> listOf(
+                RelayUpstreamSpec(proxy, useTlsUpstream = false),
+                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false),
+                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTPS), useTlsUpstream = true)
+            )
+            ProxyScheme.HTTPS -> listOf(
+                RelayUpstreamSpec(proxy, useTlsUpstream = true),
+                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false),
+                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.SOCKS5), useTlsUpstream = false)
+            )
+            ProxyScheme.SOCKS5 -> listOf(
+                RelayUpstreamSpec(proxy, useTlsUpstream = false),
+                RelayUpstreamSpec(proxy.copy(scheme = ProxyScheme.HTTP), useTlsUpstream = false)
+            )
+        }
+
+        val start = System.currentTimeMillis()
+        var firstError = "Proxy connection failed"
+
+        for ((idx, spec) in candidates.withIndex()) {
+            try {
+                LocalProxyRelay.probeTunnelHandshake(spec, "api.ipify.org", 443)
+                return ProbeOutcome(
+                    spec = spec,
+                    latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                )
+            } catch (e: UnknownHostException) {
+                return ProbeOutcome(
+                    latencyMs = System.currentTimeMillis() - start,
+                    error = "Wrong Proxy Host (Server not found)"
+                )
+            } catch (e: SocketTimeoutException) {
+                val err = "Wrong or Dead Proxy (Timed out)"
+                if (idx == 0) firstError = err
+                // Don't waste extra time probing other schemes if TCP itself timed out
+                return ProbeOutcome(
+                    latencyMs = System.currentTimeMillis() - start,
+                    error = firstError
+                )
+            } catch (e: Exception) {
+                val msg = e.localizedMessage.orEmpty()
+                val friendly = formatProxyException(e)
+                if (idx == 0) firstError = friendly
+                // Auth (407) or Connection Refused won't pass on another protocol either — fail immediately
+                if (msg.contains("407") ||
+                    msg.contains("Username or Password", ignoreCase = true) ||
+                    msg.contains("ECONNREFUSED", ignoreCase = true) ||
+                    msg.contains("refused", ignoreCase = true)
+                ) {
+                    return ProbeOutcome(
+                        latencyMs = System.currentTimeMillis() - start,
+                        error = friendly
+                    )
                 }
             }
-            return@withContext plainResult
         }
 
-        return@withContext executeIpCheck(RelayUpstreamSpec(proxy, useTlsUpstream = false))
+        return ProbeOutcome(
+            latencyMs = System.currentTimeMillis() - start,
+            error = firstError
+        )
     }
 
     private fun executeIpCheck(proxySpec: RelayUpstreamSpec?): ProxyCheckResult {
@@ -156,55 +220,57 @@ object ProxyNetworkEngine {
         return try {
             if (proxySpec == null) {
                 val client = OkHttpClient.Builder()
-                    .connectTimeout(6, TimeUnit.SECONDS)
-                    .readTimeout(6, TimeUnit.SECONDS)
-                    .writeTimeout(6, TimeUnit.SECONDS)
+                    .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
+                    .protocols(listOf(Protocol.HTTP_1_1))
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(4, TimeUnit.SECONDS)
+                    .writeTimeout(4, TimeUnit.SECONDS)
+                    .callTimeout(6, TimeUnit.SECONDS)
                     .build()
-                runMultiEndpointCheck(client, start, fallbackHost = "")
+                runMultiEndpointCheck(client, start)
             } else {
                 LocalProxyRelay.withTempRelay(proxySpec) { tempPort ->
                     val client = OkHttpClient.Builder()
                         .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", tempPort)))
-                        .connectTimeout(14, TimeUnit.SECONDS)
-                        .readTimeout(14, TimeUnit.SECONDS)
-                        .writeTimeout(14, TimeUnit.SECONDS)
+                        .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
+                        .protocols(listOf(Protocol.HTTP_1_1))
+                        .connectTimeout(4, TimeUnit.SECONDS)
+                        .readTimeout(4, TimeUnit.SECONDS)
+                        .writeTimeout(4, TimeUnit.SECONDS)
+                        .callTimeout(5, TimeUnit.SECONDS)
                         .build()
-                    runMultiEndpointCheck(client, start, fallbackHost = proxySpec.proxy.host)
+                    runMultiEndpointCheck(client, start)
                 }
             }
-        } catch (_: UnknownHostException) {
-            ProxyCheckResult(
-                success = false,
-                latencyMs = System.currentTimeMillis() - start,
-                error = "Wrong Proxy Host (Server not found)"
-            )
-        } catch (_: SocketTimeoutException) {
-            ProxyCheckResult(
-                success = false,
-                latencyMs = System.currentTimeMillis() - start,
-                error = "Wrong or Dead Proxy (Connection timed out)"
-            )
         } catch (e: Exception) {
-            val msg = e.localizedMessage.orEmpty()
-            val cleanErr = when {
-                msg.contains("407") || msg.contains("auth", ignoreCase = true) ->
-                    "Wrong Proxy Username or Password (407)"
-                msg.contains("ECONNREFUSED") || msg.contains("refused", ignoreCase = true) ->
-                    "Wrong Proxy Port or Server Refused"
-                else -> "Incorrect or Dead Proxy: ${msg.ifBlank { "Connection failed" }}"
-            }
             ProxyCheckResult(
                 success = false,
                 latencyMs = System.currentTimeMillis() - start,
-                error = cleanErr
+                error = formatProxyException(e)
             )
+        }
+    }
+
+    private fun formatProxyException(e: Exception): String {
+        return when (e) {
+            is UnknownHostException -> "Wrong Proxy Host (Server not found)"
+            is SocketTimeoutException -> "Wrong or Dead Proxy (Timed out)"
+            else -> {
+                val msg = e.localizedMessage.orEmpty()
+                when {
+                    msg.contains("407") || msg.contains("Username or Password", ignoreCase = true) ->
+                        "Wrong Proxy Username or Password (407)"
+                    msg.contains("ECONNREFUSED") || msg.contains("refused", ignoreCase = true) ->
+                        "Wrong Proxy Port or Server Refused"
+                    else -> msg.ifBlank { "Incorrect or Dead Proxy" }
+                }
+            }
         }
     }
 
     private fun runMultiEndpointCheck(
         client: OkHttpClient,
-        startMs: Long,
-        fallbackHost: String
+        startMs: Long
     ): ProxyCheckResult {
         var lastError = "Connection failed"
         for (endpoint in ipEndpoints) {
@@ -212,6 +278,7 @@ object ProxyNetworkEngine {
                 val req = Request.Builder()
                     .url(endpoint)
                     .header("User-Agent", "Mozilla/5.0")
+                    .header("Connection", "close")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     val elapsed = System.currentTimeMillis() - startMs
@@ -233,45 +300,14 @@ object ProxyNetworkEngine {
                     lastError = "Proxy HTTP ${resp.code}"
                 }
             } catch (e: Exception) {
-                val msg = e.localizedMessage.orEmpty()
-                if (msg.contains("407")) {
-                    return ProxyCheckResult(
-                        success = false,
-                        latencyMs = System.currentTimeMillis() - startMs,
-                        error = "Wrong Proxy Username or Password (407)"
-                    )
-                }
-                if (msg.isNotBlank()) lastError = msg
-            }
-        }
-
-        // Final fallback: verify Instagram reachability directly if all IP-echo sites were blocked by the proxy
-        if (fallbackHost.isNotBlank()) {
-            runCatching {
-                val igReq = Request.Builder()
-                    .url("https://www.instagram.com/robots.txt")
-                    .header("User-Agent", "Mozilla/5.0")
-                    .build()
-                client.newCall(igReq).execute().use { resp ->
-                    if (resp.code in 200..399) {
-                        return ProxyCheckResult(
-                            success = true,
-                            ipAddress = fallbackHost,
-                            latencyMs = System.currentTimeMillis() - startMs
-                        )
-                    }
-                }
+                lastError = formatProxyException(e)
             }
         }
 
         return ProxyCheckResult(
             success = false,
             latencyMs = System.currentTimeMillis() - startMs,
-            error = if (lastError.contains("refused", true)) {
-                "Wrong Proxy Port or Server Refused"
-            } else {
-                "Incorrect or Dead Proxy ($lastError)"
-            }
+            error = lastError
         )
     }
 

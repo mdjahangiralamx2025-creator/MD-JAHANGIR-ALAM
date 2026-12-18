@@ -48,20 +48,20 @@ object IdentityGenerator {
 }
 
 object ProxyParser {
-    fun parseLines(rawText: String): List<ProxyItem> {
+    fun parseLines(rawText: String, defaultScheme: ProxyScheme = ProxyScheme.HTTP): List<ProxyItem> {
         return rawText
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .mapNotNull { parseSingle(it) }
+            .mapNotNull { parseSingle(it, defaultScheme) }
             .toList()
     }
 
-    fun parseSingle(rawLine: String): ProxyItem? {
+    fun parseSingle(rawLine: String, defaultScheme: ProxyScheme = ProxyScheme.HTTP): ProxyItem? {
         var line = rawLine.trim()
         if (line.isEmpty()) return null
 
-        var scheme = ProxyScheme.HTTP
+        var scheme = defaultScheme
         when {
             line.startsWith("https://", ignoreCase = true) -> {
                 scheme = ProxyScheme.HTTPS
@@ -81,24 +81,52 @@ object ProxyParser {
             }
         }
 
-        line = line.substringBefore("/")
+        line = line.substringBefore("/").trim()
 
         if (line.contains("@")) {
             val parts = line.split("@", limit = 2)
-            val auth = parts[0].split(":", limit = 2)
-            val hostPort = parts[1].split(":", limit = 2)
-            if (hostPort.size == 2) {
-                val port = hostPort[1].toIntOrNull() ?: return null
-                if (port !in 1..65535 || hostPort[0].isBlank()) return null
+            val left = parts[0].split(":", limit = 2)
+            val right = parts[1].split(":", limit = 2)
+            // Standard user:pass@host:port
+            val rightPort = right.getOrNull(1)?.trim()?.toIntOrNull()
+            if (right.size == 2 && rightPort != null && rightPort in 1..65535 && right[0].trim().isNotEmpty()) {
                 return ProxyItem(
                     scheme = scheme,
-                    host = hostPort[0].trim(),
-                    port = port,
-                    username = auth.getOrElse(0) { "" }.trim(),
-                    password = auth.getOrElse(1) { "" }.trim()
+                    host = right[0].trim(),
+                    port = rightPort,
+                    username = left.getOrElse(0) { "" }.trim(),
+                    password = left.getOrElse(1) { "" }.trim()
+                )
+            }
+            // Alternate host:port@user:pass
+            val leftPort = left.getOrNull(1)?.trim()?.toIntOrNull()
+            if (left.size == 2 && leftPort != null && leftPort in 1..65535 && left[0].trim().isNotEmpty()) {
+                return ProxyItem(
+                    scheme = scheme,
+                    host = left[0].trim(),
+                    port = leftPort,
+                    username = right.getOrElse(0) { "" }.trim(),
+                    password = right.getOrElse(1) { "" }.trim()
                 )
             }
             return null
+        }
+
+        // Support space/tab separated format: "host port [user pass]"
+        if (!line.contains(":") && line.contains(Regex("\\s+"))) {
+            val ws = line.split(Regex("\\s+"))
+            if (ws.size == 2 || ws.size == 4) {
+                val host = ws[0].trim()
+                val port = ws[1].trim().toIntOrNull() ?: return null
+                if (host.isBlank() || port !in 1..65535) return null
+                return ProxyItem(
+                    scheme = scheme,
+                    host = host,
+                    port = port,
+                    username = ws.getOrElse(2) { "" }.trim(),
+                    password = ws.getOrElse(3) { "" }.trim()
+                )
+            }
         }
 
         val colonParts = line.split(":")

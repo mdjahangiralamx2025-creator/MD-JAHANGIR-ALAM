@@ -14,7 +14,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -70,11 +72,19 @@ object LocalProxyRelay {
     fun <T> withTempRelay(spec: RelayUpstreamSpec, block: (Int) -> T): T {
         val tempServer = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val tempPort = tempServer.localPort
+        val activeClients = Collections.synchronizedSet(mutableSetOf<Socket>())
         workerPool.execute {
             while (!tempServer.isClosed) {
                 try {
                     val client = tempServer.accept()
-                    workerPool.execute { handleClient(client, spec) }
+                    activeClients.add(client)
+                    workerPool.execute {
+                        try {
+                            handleClient(client, spec)
+                        } finally {
+                            activeClients.remove(client)
+                        }
+                    }
                 } catch (_: Exception) {
                     if (tempServer.isClosed) break
                 }
@@ -84,6 +94,8 @@ object LocalProxyRelay {
             block(tempPort)
         } finally {
             runCatching { tempServer.close() }
+            val snapshot = synchronized(activeClients) { activeClients.toList() }
+            snapshot.forEach { runCatching { it.close() } }
         }
     }
 
@@ -138,8 +150,8 @@ object LocalProxyRelay {
                     }
                 }
 
-                client.soTimeout = 45_000
-                upstream.soTimeout = 45_000
+                client.soTimeout = 35_000
+                upstream.soTimeout = 35_000
                 bridgeSockets(client, upstream)
             } else {
                 val uri = runCatching { URI(target) }.getOrNull()
@@ -208,8 +220,8 @@ object LocalProxyRelay {
                     upOut.flush()
                 }
 
-                client.soTimeout = 45_000
-                upstream.soTimeout = 45_000
+                client.soTimeout = 35_000
+                upstream.soTimeout = 35_000
                 bridgeSockets(client, upstream)
             }
         } catch (e: Exception) {
@@ -220,6 +232,14 @@ object LocalProxyRelay {
             runCatching { client.close() }
             runCatching { upstream?.close() }
         }
+    }
+
+    fun probeTunnelHandshake(
+        spec: RelayUpstreamSpec,
+        targetHost: String = "api.ipify.org",
+        targetPort: Int = 443
+    ) {
+        openTunnelToTarget(spec, targetHost, targetPort).use { /* Handshake + CONNECT/SOCKS5 verified */ }
     }
 
     fun openTunnelToTarget(
@@ -242,8 +262,8 @@ object LocalProxyRelay {
     private fun openUpstreamProxySocket(spec: RelayUpstreamSpec): Socket {
         val raw = Socket()
         raw.tcpNoDelay = true
-        raw.connect(resolveBestSocketAddress(spec.proxy.host, spec.proxy.port), 15_000)
-        raw.soTimeout = 18_000
+        raw.connect(resolveBestSocketAddress(spec.proxy.host, spec.proxy.port), 4_500)
+        raw.soTimeout = 5_500
         return if (spec.proxy.scheme == ProxyScheme.HTTPS && spec.useTlsUpstream) {
             val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
             (factory.createSocket(raw, spec.proxy.host, spec.proxy.port, true) as SSLSocket).apply {
@@ -297,8 +317,8 @@ object LocalProxyRelay {
     ): Socket {
         val sock = Socket()
         sock.tcpNoDelay = true
-        sock.connect(resolveBestSocketAddress(proxy.host, proxy.port), 15_000)
-        sock.soTimeout = 18_000
+        sock.connect(resolveBestSocketAddress(proxy.host, proxy.port), 4_500)
+        sock.soTimeout = 5_500
         try {
             val input = sock.getInputStream()
             val out = sock.getOutputStream()
@@ -431,7 +451,9 @@ object LocalProxyRelay {
             pump(b.getInputStream(), a.getOutputStream())
             runCatching { a.shutdownOutput() }
         } finally {
-            runCatching { t1.get() }
+            runCatching { t1.get(1_200, TimeUnit.MILLISECONDS) }
+            runCatching { a.close() }
+            runCatching { b.close() }
         }
     }
 
