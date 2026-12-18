@@ -274,17 +274,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         networkChangeJob?.cancel()
         networkChangeJob = viewModelScope.launch {
             // Debounce VPN/network routing transitions so Instagram never receives duplicate burst hits
-            delay(650L)
+            delay(900L)
             val state = uiState.value
             if (!state.proxyEnabled) {
                 ProxyNetworkEngine.applyWebViewProxy(null, false)
             }
             val wv = webViewRef
-            if (wv != null) {
-                // Flush stale pre-VPN socket pools when VPN network state changes
-                wv.setNetworkAvailable(false)
-                wv.setNetworkAvailable(true)
-            }
             refreshExitIpSilently(delayMs = 150L)
             val curWvUrl = wv?.url
             val isStuckOnBlank = curWvUrl.isNullOrBlank() ||
@@ -292,10 +287,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 curWvUrl.startsWith("https://jzpro.local", ignoreCase = true)
             val now = System.currentTimeMillis()
             if (wv != null &&
-                (now - lastAutoReloadAtMs > 1_500L) &&
-                (state.pageError != null || state.isLoading || isStuckOnBlank)
+                (now - lastAutoReloadAtMs > 3_000L) &&
+                (state.pageError != null || isStuckOnBlank)
             ) {
                 lastAutoReloadAtMs = now
+                // Flush stale pre-VPN socket pools only when recovering a failed/stuck page
+                wv.setNetworkAvailable(false)
+                wv.setNetworkAvailable(true)
                 _transient.update {
                     it.copy(
                         pageError = null,
@@ -485,13 +483,13 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val state = uiState.value
         refreshExitIpSilently(delayMs = 250L)
         val now = System.currentTimeMillis()
-        if ((state.pageError != null || state.isSlowLoading) && (now - lastAutoReloadAtMs > 1_500L)) {
+        if ((state.pageError != null || state.isSlowLoading) && (now - lastAutoReloadAtMs > 3_000L)) {
             lastAutoReloadAtMs = now
             viewModelScope.launch {
                 if (!state.proxyEnabled) {
                     ProxyNetworkEngine.applyWebViewProxy(null, false)
                 }
-                delay(180L)
+                delay(350L)
                 reloadFast()
             }
         }
@@ -625,6 +623,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearPageError() {
         _transient.update { it.copy(pageError = null) }
+    }
+
+    fun showTopStatus(message: String) {
+        _effects.tryEmit(BrowserEffect.ShowTopStatus(message))
     }
 
     fun goBack() {

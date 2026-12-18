@@ -354,6 +354,10 @@ fun MainBrowserScreen(
                                     webViewClient = object : WebViewClient() {
                                         private var lastMainHttpStatus = 0
                                         private var lastMainHttpUrl = ""
+                                        private var autoRecoveryAttempts = 0
+                                        private var recoveryStartedAtMs = 0L
+                                        private var currentLoadToken = 0
+                                        private var handledErrorToken = -1
 
                                         private fun isInternalOrBlank(url: String?): Boolean {
                                             val u = url.orEmpty()
@@ -377,6 +381,82 @@ fun MainBrowserScreen(
                                             }
                                         }
 
+                                        private fun nextRateLimitFallbackUrl(failingUrl: String, attemptIndex: Int): String {
+                                            return when (attemptIndex) {
+                                                0 -> if (!failingUrl.contains("emailsignup", ignoreCase = true)) {
+                                                    "https://www.instagram.com/accounts/emailsignup/"
+                                                } else {
+                                                    "https://m.instagram.com/accounts/emailsignup/"
+                                                }
+                                                else -> if (!failingUrl.startsWith("https://m.instagram.com", ignoreCase = true)) {
+                                                    "https://m.instagram.com/"
+                                                } else {
+                                                    "https://www.instagram.com/?hl=en"
+                                                }
+                                            }
+                                        }
+
+                                        private fun handleMainFrameFailure(
+                                            view: WebView,
+                                            failingUrl: String,
+                                            httpCode: Int,
+                                            desc: String
+                                        ) {
+                                            if (handledErrorToken == currentLoadToken) return
+                                            handledErrorToken = currentLoadToken
+
+                                            val isRateLimitOrTransient = httpCode == 429 ||
+                                                httpCode == 503 ||
+                                                desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true) ||
+                                                desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true) ||
+                                                desc.contains("ERR_CONNECTION_RESET", ignoreCase = true)
+
+                                            if (isRateLimitOrTransient &&
+                                                failingUrl.contains("instagram.com", ignoreCase = true) &&
+                                                autoRecoveryAttempts < 2
+                                            ) {
+                                                val attempt = autoRecoveryAttempts
+                                                autoRecoveryAttempts++
+                                                recoveryStartedAtMs = System.currentTimeMillis()
+                                                val nextUrl = if (desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true) ||
+                                                    desc.contains("ERR_CONNECTION_RESET", ignoreCase = true)
+                                                ) {
+                                                    failingUrl
+                                                } else {
+                                                    nextRateLimitFallbackUrl(failingUrl, attempt)
+                                                }
+                                                val delayMs = if (attempt == 0) 900L else 1_400L
+                                                val codeLabel = if (httpCode >= 400) " ($httpCode)" else ""
+                                                viewModel.showTopStatus(
+                                                    "VPN IP busy$codeLabel • Switching route (${autoRecoveryAttempts}/2)..."
+                                                )
+                                                hideChromiumErrorPage(view)
+                                                val expectedToken = currentLoadToken
+                                                view.postDelayed({
+                                                    if (viewModel.uiState.value.pageError == null &&
+                                                        currentLoadToken == expectedToken
+                                                    ) {
+                                                        view.setNetworkAvailable(true)
+                                                        view.loadUrl(nextUrl)
+                                                    }
+                                                }, delayMs)
+                                                return
+                                            }
+
+                                            autoRecoveryAttempts = 0
+                                            recoveryStartedAtMs = 0L
+                                            val activeIp = viewModel.uiState.value.lastExitIp
+                                            val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
+                                            val codePrefix = if (httpCode >= 400) "HTTP $httpCode • " else ""
+                                            val msg = if (httpCode >= 400 || desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true)) {
+                                                "${codePrefix}Instagram blocked this shared VPN/Proxy IP$ipHint after auto-retry. Switch VPN server/country or use a clean Proxy."
+                                            } else {
+                                                desc
+                                            }
+                                            viewModel.reportPageError(msg)
+                                            hideChromiumErrorPage(view)
+                                        }
+
                                         override fun onPageStarted(
                                             view: WebView,
                                             url: String?,
@@ -385,6 +465,10 @@ fun MainBrowserScreen(
                                             super.onPageStarted(view, url, favicon)
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
+                                            }
+                                            currentLoadToken++
+                                            if (System.currentTimeMillis() - recoveryStartedAtMs > 10_000L) {
+                                                autoRecoveryAttempts = 0
                                             }
                                             if (url != lastMainHttpUrl) {
                                                 lastMainHttpStatus = 0
@@ -423,22 +507,26 @@ fun MainBrowserScreen(
                                                 return
                                             }
                                             val httpCode = lastMainHttpStatus
+                                            val finishedUrl = url.orEmpty()
                                             lastMainHttpStatus = 0
                                             lastMainHttpUrl = ""
+                                            val tokenSnapshot = currentLoadToken
                                             view.evaluateJavascript(
                                                 "(function(){var t=(document.title||'').toLowerCase();var d=(document.body?document.body.innerText:'');var dl=d.toLowerCase();if(t.indexOf('not available')!==-1||dl.indexOf('err_http_response_code_failure')!==-1||dl.indexOf('webpage not available')!==-1||(d.trim().length===0&&$httpCode>=400)){return 'ERR';}return 'OK';})()"
                                             ) { rawRes ->
+                                                if (tokenSnapshot != currentLoadToken) return@evaluateJavascript
                                                 val tag = rawRes?.trim()?.removeSurrounding("\"")
                                                 if (tag == "ERR") {
-                                                    val activeIp = viewModel.uiState.value.lastExitIp
-                                                    val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
-                                                    val codeHint = if (httpCode >= 400) "HTTP $httpCode • " else ""
-                                                    viewModel.reportPageError(
-                                                        "${codeHint}Instagram blocked this VPN/Proxy IP$ipHint. Change VPN server/country or tap Sign Up / Retry."
+                                                    handleMainFrameFailure(
+                                                        view = view,
+                                                        failingUrl = finishedUrl,
+                                                        httpCode = httpCode,
+                                                        desc = "ERR_HTTP_RESPONSE_CODE_FAILURE"
                                                     )
-                                                    hideChromiumErrorPage(view)
                                                     return@evaluateJavascript
                                                 }
+                                                autoRecoveryAttempts = 0
+                                                recoveryStartedAtMs = 0L
                                                 val latest = viewModel.uiState.value
                                                 if (latest.desktopMode) {
                                                     view.evaluateJavascript(
@@ -446,7 +534,7 @@ fun MainBrowserScreen(
                                                         null
                                                     )
                                                 }
-                                                val lowerUrl = url.orEmpty().lowercase()
+                                                val lowerUrl = finishedUrl.lowercase()
                                                 if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                     view.evaluateJavascript(
                                                         TwoFactorKeyExtractor.JS_INSTALL_2FA_COPY_BRIDGE,
@@ -504,22 +592,29 @@ fun MainBrowserScreen(
                                                     val statusCode = errorResponse.statusCode
                                                     lastMainHttpStatus = statusCode
                                                     lastMainHttpUrl = failingUrl
+                                                    val tokenSnapshot = currentLoadToken
                                                     view.postDelayed({
-                                                        if (viewModel.uiState.value.pageError != null) return@postDelayed
+                                                        if (tokenSnapshot != currentLoadToken ||
+                                                            handledErrorToken == tokenSnapshot ||
+                                                            viewModel.uiState.value.pageError != null
+                                                        ) {
+                                                            return@postDelayed
+                                                        }
                                                         val curUrl = view.url.orEmpty()
                                                         if (curUrl.startsWith("https://jzpro.local", ignoreCase = true)) return@postDelayed
                                                         view.evaluateJavascript(
                                                             "(function(){var t=(document.title||'').toLowerCase();var d=(document.body?document.body.innerText:'');var dl=d.toLowerCase();if(t.indexOf('not available')!==-1||dl.indexOf('err_http_response_code_failure')!==-1||dl.indexOf('webpage not available')!==-1||d.trim().length===0){return 'ERR';}return 'OK';})()"
                                                         ) { rawRes ->
-                                                            if (rawRes?.trim()?.removeSurrounding("\"") == "ERR" &&
+                                                            if (tokenSnapshot == currentLoadToken &&
+                                                                rawRes?.trim()?.removeSurrounding("\"") == "ERR" &&
                                                                 viewModel.uiState.value.pageError == null
                                                             ) {
-                                                                val activeIp = viewModel.uiState.value.lastExitIp
-                                                                val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
-                                                                viewModel.reportPageError(
-                                                                    "HTTP $statusCode • Instagram blocked this VPN/Proxy IP$ipHint. Change VPN server/country or tap Sign Up / Retry."
+                                                                handleMainFrameFailure(
+                                                                    view = view,
+                                                                    failingUrl = failingUrl,
+                                                                    httpCode = statusCode,
+                                                                    desc = "ERR_HTTP_RESPONSE_CODE_FAILURE"
                                                                 )
-                                                                hideChromiumErrorPage(view)
                                                             }
                                                         }
                                                     }, 350L)
@@ -540,15 +635,12 @@ fun MainBrowserScreen(
                                                 if (!desc.contains("ERR_ABORTED", ignoreCase = true) &&
                                                     !desc.contains("ERR_CACHE_MISS", ignoreCase = true)
                                                 ) {
-                                                    val activeIp = viewModel.uiState.value.lastExitIp
-                                                    val ipHint = if (activeIp.isNotBlank()) " ($activeIp)" else ""
-                                                    val friendly = if (desc.contains("ERR_HTTP_RESPONSE_CODE_FAILURE", ignoreCase = true)) {
-                                                        "Instagram blocked this VPN/Proxy IP$ipHint ($desc). Change VPN server/country or tap Sign Up / Retry."
-                                                    } else {
-                                                        "$desc (Code ${error.errorCode})"
-                                                    }
-                                                    viewModel.reportPageError(friendly)
-                                                    hideChromiumErrorPage(view)
+                                                    handleMainFrameFailure(
+                                                        view = view,
+                                                        failingUrl = failingUrl,
+                                                        httpCode = lastMainHttpStatus,
+                                                        desc = "$desc (Code ${error.errorCode})"
+                                                    )
                                                 }
                                             }
                                         }

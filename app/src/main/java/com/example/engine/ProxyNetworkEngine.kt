@@ -52,6 +52,9 @@ object ProxyNetworkEngine {
     // Remembers whether a proxy expects TLS-to-proxy (true) or plain HTTP CONNECT (false)
     private val tlsUpstreamCache = ConcurrentHashMap<String, Boolean>()
 
+    @Volatile
+    private var isProxyOverrideApplied: Boolean = false
+
     private val ipEndpoints = listOf(
         "https://api.ipify.org",
         "https://icanhazip.com"
@@ -65,38 +68,50 @@ object ProxyNetworkEngine {
             )
         }
 
-        val localPort = if (enabled && proxy != null) {
-            val useTls = tlsUpstreamCache[cacheKey(proxy)] ?: false
-            withContext(Dispatchers.IO) {
-                LocalProxyRelay.startOrUpdate(proxy, useTls)
-            }
-        } else {
+        if (!enabled || proxy == null) {
             LocalProxyRelay.stop()
-            0
+            if (!isProxyOverrideApplied) {
+                return ProxyApplyResult(true, "Direct / VPN connection active")
+            }
+            return suspendCancellableCoroutine { cont ->
+                mainHandler.post {
+                    try {
+                        ProxyController.getInstance().clearProxyOverride(mainExecutor) {
+                            isProxyOverrideApplied = false
+                            if (cont.isActive) {
+                                cont.resume(ProxyApplyResult(true, "Direct / VPN connection active"))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        isProxyOverrideApplied = false
+                        if (cont.isActive) {
+                            cont.resume(ProxyApplyResult(false, e.message ?: "Failed to clear proxy"))
+                        }
+                    }
+                }
+            }
+        }
+
+        val useTls = tlsUpstreamCache[cacheKey(proxy)] ?: false
+        val localPort = withContext(Dispatchers.IO) {
+            LocalProxyRelay.startOrUpdate(proxy, useTls)
         }
 
         return suspendCancellableCoroutine { cont ->
             mainHandler.post {
                 try {
                     val controller = ProxyController.getInstance()
-                    if (!enabled || proxy == null) {
-                        controller.clearProxyOverride(mainExecutor) {
-                            if (cont.isActive) {
-                                cont.resume(ProxyApplyResult(true, "Direct / VPN connection active"))
-                            }
-                        }
-                    } else {
-                        val localProxyUrl = "http://127.0.0.1:$localPort"
-                        val config = ProxyConfig.Builder()
-                            .addProxyRule(localProxyUrl)
-                            .addBypassRule("127.0.0.1")
-                            .addBypassRule("localhost")
-                            .build()
+                    val localProxyUrl = "http://127.0.0.1:$localPort"
+                    val config = ProxyConfig.Builder()
+                        .addProxyRule(localProxyUrl)
+                        .addBypassRule("127.0.0.1")
+                        .addBypassRule("localhost")
+                        .build()
 
-                        controller.setProxyOverride(config, mainExecutor) {
-                            if (cont.isActive) {
-                                cont.resume(ProxyApplyResult(true, "Proxy ON: ${proxy.host}:${proxy.port}"))
-                            }
+                    controller.setProxyOverride(config, mainExecutor) {
+                        isProxyOverrideApplied = true
+                        if (cont.isActive) {
+                            cont.resume(ProxyApplyResult(true, "Proxy ON: ${proxy.host}:${proxy.port}"))
                         }
                     }
                 } catch (e: Exception) {

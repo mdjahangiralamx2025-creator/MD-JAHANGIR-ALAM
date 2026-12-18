@@ -210,6 +210,12 @@ object WebViewPrivacyController {
                     return new OrigRTC(cleanConfig, constraints);
                   };
                   SafeRTC.prototype = OrigRTC.prototype;
+                  try {
+                    Object.defineProperty(SafeRTC, 'toString', {
+                      value: function toString() { return 'function RTCPeerConnection() { [native code] }'; },
+                      configurable: true
+                    });
+                  } catch (e) {}
                   window.RTCPeerConnection = SafeRTC;
                   if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = SafeRTC;
                 }
