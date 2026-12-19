@@ -33,6 +33,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -152,11 +153,16 @@ import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
+import com.example.ui.theme.CookiesPillBg
+import com.example.ui.theme.CookiesPillBorder
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
+import com.example.ui.theme.IgCreateEnd
+import com.example.ui.theme.IgCreateStart
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PillHighlightBorder
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceDock
 import com.example.ui.theme.TextMuted
@@ -310,6 +316,10 @@ fun MainBrowserScreen(
                         onOpenIg = {
                             focusManager.clearFocus()
                             viewModel.openInstagram()
+                        },
+                        onOpenIgCreate = {
+                            focusManager.clearFocus()
+                            viewModel.openInstagramSignup()
                         },
                         onOpenFb = {
                             focusManager.clearFocus()
@@ -1016,7 +1026,8 @@ fun MainBrowserScreen(
                 viewModel.loginWithCookies(raw, target) {
                     showCookiesLoginSheet = false
                 }
-            }
+            },
+            onCopyActiveCookies = { viewModel.copyActiveCookies() }
         )
     }
 
@@ -1044,6 +1055,7 @@ private fun TopBrowserDock(
     onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
     onOpenIg: () -> Unit,
+    onOpenIgCreate: () -> Unit,
     onOpenFb: () -> Unit,
     onCopyFbUid: () -> Unit,
     onCopyCookies: () -> Unit,
@@ -1130,8 +1142,8 @@ private fun TopBrowserDock(
                 // Direct Telegram Channel Button with Real Telegram Logo
                 Surface(
                     color = Color(0xFF0088CC),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.7f)),
                     modifier = Modifier
                         .clickable(onClick = onOpenTelegram)
                         .testTag("header_telegram_btn")
@@ -1165,7 +1177,7 @@ private fun TopBrowserDock(
                         uiState.lastExitIp.isNotBlank() -> SurfaceCard
                         else -> SurfaceCard
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(50),
                     border = BorderStroke(
                         1.dp,
                         when {
@@ -1283,7 +1295,7 @@ private fun TopBrowserDock(
                         .weight(1f)
                         .height(34.dp),
                     color = SurfaceCard,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, BorderSubtle)
                 ) {
                     Row(
@@ -1318,7 +1330,7 @@ private fun TopBrowserDock(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Instagram Sign Up") },
-                                    onClick = { onSelectQuickSite("https://www.instagram.com/accounts/emailsignup/") }
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_IG_SIGNUP) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Facebook Mobile (m.facebook.com)") },
@@ -1403,7 +1415,8 @@ private fun TopBrowserDock(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
+                        .border(1.dp, PillHighlightBorder, CircleShape)
                         .background(
                             Brush.verticalGradient(
                                 listOf(BtnProxyOff, BtnProxyOn)
@@ -1427,7 +1440,36 @@ private fun TopBrowserDock(
                 enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    // Featured Pill Row: IG Create | Cookies
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FeaturedPillButton(
+                            label = "IG Create",
+                            logoRes = R.drawable.ic_ig_create_camera,
+                            backgroundBrush = Brush.horizontalGradient(
+                                listOf(IgCreateStart, IgCreateEnd)
+                            ),
+                            borderColor = PillHighlightBorder,
+                            tag = "btn_ig_create_pill",
+                            onClick = onOpenIgCreate,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FeaturedPillButton(
+                            label = "Cookies",
+                            logoRes = R.drawable.ic_cookie_chip,
+                            backgroundBrush = Brush.horizontalGradient(
+                                listOf(CookiesPillBg, CookiesPillBg)
+                            ),
+                            borderColor = CookiesPillBorder,
+                            tag = "btn_cookies_pill",
+                            onClick = onOpenCookiesLogin,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     // Row 1: Delete | IG | FB | FB UID
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1584,15 +1626,16 @@ private fun GridActionPill(
         modifier = modifier
             .scale(scale)
             .height(33.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(50))
             .background(
-                Brush.verticalGradient(
+                Brush.horizontalGradient(
                     listOf(
                         animatedBg,
-                        animatedBg.copy(alpha = 0.78f)
+                        animatedBg.copy(alpha = 0.84f)
                     )
                 )
             )
+            .border(0.9.dp, PillHighlightBorder.copy(alpha = 0.24f), RoundedCornerShape(50))
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(color = Color.White),
@@ -1605,7 +1648,7 @@ private fun GridActionPill(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
             if (drawableLogoRes != null) {
                 Image(
@@ -1627,9 +1670,68 @@ private fun GridActionPill(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 8.6.sp,
-                lineHeight = 9.5.sp,
+                fontSize = 8.4.sp,
+                lineHeight = 9.2.sp,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeaturedPillButton(
+    label: String,
+    @DrawableRes logoRes: Int,
+    backgroundBrush: Brush,
+    borderColor: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "featured_pill_scale"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .scale(scale)
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(backgroundBrush)
+            .border(1.1.dp, borderColor, RoundedCornerShape(50))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = Color.White),
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Image(
+                painter = painterResource(logoRes),
+                contentDescription = label,
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1649,14 +1751,14 @@ private fun TopToggleChip(
 ) {
     Surface(
         color = accentColor.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(50),
         border = BorderStroke(
             width = 1.dp,
             color = accentColor.copy(alpha = 0.72f)
         ),
         modifier = modifier
             .height(27.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {

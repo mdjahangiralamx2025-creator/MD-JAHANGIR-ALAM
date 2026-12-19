@@ -95,6 +95,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     companion object {
         const val URL_IG_HOME = "https://www.instagram.com/"
+        const val URL_IG_SIGNUP = "https://www.instagram.com/accounts/emailsignup/"
         const val URL_FB_HOME = "https://m.facebook.com/"
         const val URL_TWO_FACTOR_DARK =
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
@@ -541,6 +542,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openInstagram() {
         navigateToInput(URL_IG_HOME)
+    }
+
+    fun openInstagramSignup() {
+        navigateToInput(URL_IG_SIGNUP)
     }
 
     fun openFacebook() {

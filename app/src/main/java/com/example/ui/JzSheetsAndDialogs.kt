@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -925,7 +926,8 @@ fun CookiesLoginModal(
     currentSiteLabel: String,
     onDismiss: () -> Unit,
     onReadClipboard: () -> String,
-    onLoginCookies: (String, CookieSiteTarget) -> Unit
+    onLoginCookies: (String, CookieSiteTarget) -> Unit,
+    onCopyActiveCookies: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var cookiesText by remember { mutableStateOf("") }
@@ -1015,48 +1017,54 @@ fun CookiesLoginModal(
                     .testTag("cookies_login_input")
             )
 
+            if (parsedMap.isNotEmpty()) {
+                val statusText = when {
+                    hasFbSession -> "FB Ready • UID: $fbUid (${parsedMap.size})"
+                    hasIgSession -> "IG Ready • sessionid (${parsedMap.size})"
+                    parsedSet.customDomain.isNotBlank() -> "${parsedSet.customDomain} • ${parsedMap.size} cookies"
+                    else -> "${parsedMap.size} cookies parsed (${effectiveTarget.label})"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (hasFbSession || hasIgSession) EmeraldLive else CyanPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = "Auto-detects FB, IG, or JSON domains",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (parsedMap.isNotEmpty()) {
-                    val statusText = when {
-                        hasFbSession -> "FB Ready • UID: $fbUid (${parsedMap.size})"
-                        hasIgSession -> "IG Ready • sessionid (${parsedMap.size})"
-                        parsedSet.customDomain.isNotBlank() -> "${parsedSet.customDomain} • ${parsedMap.size} cookies"
-                        else -> "${parsedMap.size} cookies parsed (${effectiveTarget.label})"
-                    }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (hasFbSession || hasIgSession) EmeraldLive else CyanPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    Text(
-                        text = "Auto-detects FB, IG, or JSON domains",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        modifier = Modifier.weight(1f)
-                    )
+                OutlinedButton(
+                    onClick = onCopyActiveCookies,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("copy_active_cookies_modal_btn")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Copy")
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { cookiesText = onReadClipboard() },
-                        modifier = Modifier.testTag("paste_cookies_btn")
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Paste")
-                    }
-                    if (cookiesText.isNotEmpty()) {
-                        TextButton(onClick = { cookiesText = "" }) {
-                            Text("Clear", color = CrimsonDanger)
-                        }
+                OutlinedButton(
+                    onClick = { cookiesText = onReadClipboard() },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("paste_cookies_btn")
+                ) {
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Paste")
+                }
+                if (cookiesText.isNotEmpty()) {
+                    TextButton(onClick = { cookiesText = "" }) {
+                        Text("Clear", color = CrimsonDanger)
                     }
                 }
             }

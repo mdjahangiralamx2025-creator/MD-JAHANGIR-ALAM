@@ -1,0 +1,58 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Camera body -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M3,8.5C3,7.67 3.67,7 4.5,7H19.5C20.33,7 21,7.67 21,8.5V18.5C21,19.33 20.33,20 19.5,20H4.5C3.67,20 3,19.33 3,18.5V8.5Z" />
+    <!-- Top metallic deck -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M3,8.5C3,7.67 3.67,7 4.5,7H19.5C20.33,7 21,7.67 21,8.5V10.5H3V8.5Z" />
+    <!-- Dark camera band -->
+    <path
+        android:fillColor="#334155"
+        android:pathData="M3,10.5H21V18.5C21,19.33 20.33,20 19.5,20H4.5C3.67,20 3,19.33 3,18.5V10.5Z" />
+    <!-- Bottom rim -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M3,17.8H21V18.5C21,19.33 20.33,20 19.5,20H4.5C3.67,20 3,19.33 3,18.5V17.8Z" />
+    <!-- Shutter button -->
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M16.5,5.5H19V7H16.5V5.5Z" />
+    <!-- Viewfinder -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M17.2,8.1H19.4V9.4H17.2V8.1Z" />
+    <!-- Outer lens ring -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M12,10.2A4.3,4.3 0 1,1 11.99,10.2Z" />
+    <!-- Inner dark lens -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M12,11.1A3.4,3.4 0 1,1 11.99,11.1Z" />
+    <!-- Cyan glass reflection -->
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M12,12.1A2.4,2.4 0 1,1 11.99,12.1Z" />
+    <!-- Lens center -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M12,13.1A1.4,1.4 0 1,1 11.99,13.1Z" />
+    <!-- Lens glint -->
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M10.9,12.9A0.65,0.65 0 1,1 10.89,12.9Z" />
+    <!-- Flash burst orange -->
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M10.5,1.5L11.6,4.8L14.8,3.2L13.1,6.1L16.2,7.3L12.7,7.9L13.5,10.8L10.8,8.5L8.2,10.4L9.2,7.6L6.0,6.5L9.3,5.8L8.0,2.8L10.3,4.6Z" />
+    <!-- Flash burst yellow core -->
+    <path
+        android:fillColor="#FDE047"
+        android:pathData="M10.7,3.4L11.4,5.4L13.3,4.5L12.2,6.2L14.0,6.9L12.0,7.2L12.4,8.9L10.8,7.6L9.2,8.7L9.8,7.1L7.9,6.4L9.9,6.0L9.1,4.2L10.5,5.3Z" />
+</vector>

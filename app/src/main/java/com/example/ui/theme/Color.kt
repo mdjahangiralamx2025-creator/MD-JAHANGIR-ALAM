@@ -35,3 +35,10 @@ val BtnClearView = Color(0xFF6D28D9)
 val BtnSheet = Color(0xFF16A34A)
 val BtnNext = Color(0xFFF97316)
 val BtnReload = Color(0xFF475569)
+
+// Quick Pill Button Tokens
+val IgCreateStart = Color(0xFFE02430)
+val IgCreateEnd = Color(0xFFFF3B6B)
+val CookiesPillBg = Color(0xFF141B27)
+val CookiesPillBorder = Color(0xFF4B5563)
+val PillHighlightBorder = Color(0x47FFFFFF)
