@@ -1,12 +1,15 @@
 package com.example.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.webkit.HttpAuthHandler
 import android.webkit.JsPromptResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -19,6 +22,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -84,6 +88,7 @@ import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,6 +103,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -185,6 +191,30 @@ fun MainBrowserScreen(
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var filePathCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingCameraRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    var showCameraOriginDialog by remember { mutableStateOf(false) }
+    val allowedCameraOrigins = remember { mutableStateOf(setOf<String>()) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingCameraRequest
+        pendingCameraRequest = null
+        showCameraOriginDialog = false
+        if (req != null) {
+            if (granted) {
+                val origin = req.origin?.toString().orEmpty()
+                if (origin.isNotBlank()) {
+                    allowedCameraOrigins.value = allowedCameraOrigins.value + origin
+                }
+                runCatching {
+                    req.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                }
+            } else {
+                runCatching { req.deny() }
+            }
+        }
+    }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -202,6 +232,8 @@ fun MainBrowserScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            pendingCameraRequest?.let { req -> runCatching { req.deny() } }
+            pendingCameraRequest = null
         }
     }
 
@@ -747,6 +779,45 @@ fun MainBrowserScreen(
                                             fileChooserLauncher.launch("*/*")
                                             return true
                                         }
+
+                                        override fun onPermissionRequest(request: PermissionRequest?) {
+                                            if (request == null) return
+                                            val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                            val originUri = request.origin
+                                            val isHttps = originUri?.scheme.equals("https", ignoreCase = true)
+                                            if (!wantsCamera || !isHttps) {
+                                                runCatching { request.deny() }
+                                                return
+                                            }
+                                            val originKey = originUri.toString()
+                                            val hasOsPermission = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+
+                                            if (hasOsPermission && allowedCameraOrigins.value.contains(originKey)) {
+                                                runCatching {
+                                                    request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                                                }
+                                            } else {
+                                                pendingCameraRequest?.let { prev ->
+                                                    if (prev != request) runCatching { prev.deny() }
+                                                }
+                                                pendingCameraRequest = request
+                                                if (!hasOsPermission) {
+                                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                                } else {
+                                                    showCameraOriginDialog = true
+                                                }
+                                            }
+                                        }
+
+                                        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                                            if (request != null && pendingCameraRequest == request) {
+                                                pendingCameraRequest = null
+                                                showCameraOriginDialog = false
+                                            }
+                                        }
                                     }
                                     loadUrl(uiState.currentUrl)
                                 }
@@ -1025,6 +1096,56 @@ fun MainBrowserScreen(
                 }
             },
             onCopyActiveCookies = { viewModel.copyActiveCookies() }
+        )
+    }
+
+    if (showCameraOriginDialog && pendingCameraRequest != null) {
+        val siteHost = pendingCameraRequest?.origin?.host.orEmpty().ifBlank { "this site" }
+        AlertDialog(
+            onDismissRequest = {
+                pendingCameraRequest?.let { runCatching { it.deny() } }
+                pendingCameraRequest = null
+                showCameraOriginDialog = false
+            },
+            containerColor = SurfaceDock,
+            title = { Text("Allow camera access?", color = TextPrimary) },
+            text = {
+                Text(
+                    text = "$siteHost wants to use your camera.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val req = pendingCameraRequest
+                        pendingCameraRequest = null
+                        showCameraOriginDialog = false
+                        if (req != null) {
+                            val origin = req.origin?.toString().orEmpty()
+                            if (origin.isNotBlank()) {
+                                allowedCameraOrigins.value = allowedCameraOrigins.value + origin
+                            }
+                            runCatching {
+                                req.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                            }
+                        }
+                    }
+                ) {
+                    Text("Allow", color = EmeraldLive)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingCameraRequest?.let { runCatching { it.deny() } }
+                        pendingCameraRequest = null
+                        showCameraOriginDialog = false
+                    }
+                ) {
+                    Text("Deny", color = CrimsonDanger)
+                }
+            }
         )
     }
 
