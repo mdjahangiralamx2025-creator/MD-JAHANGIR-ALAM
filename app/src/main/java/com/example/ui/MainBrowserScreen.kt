@@ -159,7 +159,6 @@ import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
-import com.example.ui.theme.BtnX
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
@@ -349,10 +348,6 @@ fun MainBrowserScreen(
                         onOpenFb = {
                             focusManager.clearFocus()
                             viewModel.openFacebook()
-                        },
-                        onOpenX = {
-                            focusManager.clearFocus()
-                            viewModel.openTwitter()
                         },
                         onCopyFbUid = { viewModel.copyFacebookUid() },
                         onCopyCookies = { viewModel.copyActiveCookies() },
@@ -1174,7 +1169,6 @@ private fun TopBrowserDock(
     onDeleteData: () -> Unit,
     onOpenIg: () -> Unit,
     onOpenFb: () -> Unit,
-    onOpenX: () -> Unit,
     onCopyFbUid: () -> Unit,
     onCopyCookies: () -> Unit,
     onMacReset: () -> Unit,
@@ -1455,10 +1449,6 @@ private fun TopBrowserDock(
                                     onClick = { onSelectQuickSite(JzBrowserViewModel.URL_FB_HOME) }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("X (Twitter)") },
-                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_X_HOME) }
-                                )
-                                DropdownMenuItem(
                                     text = { Text("Facebook 2FA Center") },
                                     onClick = { onSelectQuickSite(JzBrowserViewModel.URL_FB_TWO_FACTOR) }
                                 )
@@ -1563,7 +1553,7 @@ private fun TopBrowserDock(
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    // Row 1: Delete | IG | FB | X | FB UID
+                    // Row 1: Delete | IG | FB | FB UID
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -1592,15 +1582,6 @@ private fun TopBrowserDock(
                             bgColor = BtnFb,
                             tag = "btn_fb_home",
                             onClick = onOpenFb,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GridActionPill(
-                            label = "X",
-                            icon = Icons.Rounded.Public,
-                            drawableLogoRes = R.drawable.ic_logo_x,
-                            bgColor = BtnX,
-                            tag = "btn_x_home",
-                            onClick = onOpenX,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
