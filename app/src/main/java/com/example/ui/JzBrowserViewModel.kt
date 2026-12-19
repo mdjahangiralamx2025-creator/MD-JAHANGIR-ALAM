@@ -97,6 +97,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         const val URL_IG_HOME = "https://www.instagram.com/"
         const val URL_IG_SIGNUP = "https://www.instagram.com/accounts/emailsignup/"
         const val URL_FB_HOME = "https://m.facebook.com/"
+        const val URL_X_HOME = "https://x.com/"
         const val URL_TWO_FACTOR_DARK =
             "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
         const val URL_FB_TWO_FACTOR =
@@ -550,6 +551,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openFacebook() {
         navigateToInput(URL_FB_HOME)
+    }
+
+    fun openTwitter() {
+        navigateToInput(URL_X_HOME)
     }
 
     fun openTwoFactorManual() {

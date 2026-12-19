@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Crisp circular dark badge with white ring -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M12,1C5.92,1 1,5.92 1,12C1,18.08 5.92,23 12,23C18.08,23 23,18.08 23,12C23,5.92 18.08,1 12,1Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,1.6C6.26,1.6 1.6,6.26 1.6,12C1.6,17.74 6.26,22.4 12,22.4C17.74,22.4 22.4,17.74 22.4,12C22.4,6.26 17.74,1.6 12,1.6Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#FFFFFF" />
+    <!-- Official-style X glyph -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15.88,6.5H17.95L13.43,11.67L18.75,18.7H14.58L11.32,14.43L7.59,18.7H5.52L10.35,13.17L5.25,6.5H9.52L12.47,10.4L15.88,6.5ZM15.15,17.46H16.3L8.9,7.67H7.67L15.15,17.46Z" />
+</vector>
