@@ -153,14 +153,10 @@ import com.example.ui.theme.BtnProxyOff
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnReload
 import com.example.ui.theme.BtnSheet
-import com.example.ui.theme.CookiesPillBg
-import com.example.ui.theme.CookiesPillBorder
 import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
-import com.example.ui.theme.IgCreateEnd
-import com.example.ui.theme.IgCreateStart
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PillHighlightBorder
 import com.example.ui.theme.SurfaceCard
@@ -316,10 +312,6 @@ fun MainBrowserScreen(
                         onOpenIg = {
                             focusManager.clearFocus()
                             viewModel.openInstagram()
-                        },
-                        onOpenIgCreate = {
-                            focusManager.clearFocus()
-                            viewModel.openInstagramSignup()
                         },
                         onOpenFb = {
                             focusManager.clearFocus()
@@ -1055,7 +1047,6 @@ private fun TopBrowserDock(
     onOpenTelegram: () -> Unit,
     onDeleteData: () -> Unit,
     onOpenIg: () -> Unit,
-    onOpenIgCreate: () -> Unit,
     onOpenFb: () -> Unit,
     onCopyFbUid: () -> Unit,
     onCopyCookies: () -> Unit,
@@ -1293,7 +1284,7 @@ private fun TopBrowserDock(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp),
+                        .height(31.dp),
                     color = SurfaceCard,
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, BorderSubtle)
@@ -1414,7 +1405,7 @@ private fun TopBrowserDock(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(34.dp)
+                        .size(31.dp)
                         .clip(CircleShape)
                         .border(1.dp, PillHighlightBorder, CircleShape)
                         .background(
@@ -1429,7 +1420,7 @@ private fun TopBrowserDock(
                         Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.action_go),
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -1440,40 +1431,11 @@ private fun TopBrowserDock(
                 enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    // Featured Pill Row: IG Create | Cookies
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FeaturedPillButton(
-                            label = "IG Create",
-                            logoRes = R.drawable.ic_ig_create_camera,
-                            backgroundBrush = Brush.horizontalGradient(
-                                listOf(IgCreateStart, IgCreateEnd)
-                            ),
-                            borderColor = PillHighlightBorder,
-                            tag = "btn_ig_create_pill",
-                            onClick = onOpenIgCreate,
-                            modifier = Modifier.weight(1f)
-                        )
-                        FeaturedPillButton(
-                            label = "Cookies",
-                            logoRes = R.drawable.ic_cookie_chip,
-                            backgroundBrush = Brush.horizontalGradient(
-                                listOf(CookiesPillBg, CookiesPillBg)
-                            ),
-                            borderColor = CookiesPillBorder,
-                            tag = "btn_cookies_pill",
-                            onClick = onOpenCookiesLogin,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     // Row 1: Delete | IG | FB | FB UID
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         GridActionPill(
                             label = "Delete",
@@ -1515,7 +1477,7 @@ private fun TopBrowserDock(
                     // Row 2: MAC | Desktop | Browser | Reload
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         GridActionPill(
                             label = "MAC",
@@ -1555,7 +1517,7 @@ private fun TopBrowserDock(
                     // Row 3: Copy Cookies | Cookies Login | Full Screen | Proxy
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         GridActionPill(
                             label = "Copy Cookies",
@@ -1625,7 +1587,7 @@ private fun GridActionPill(
     Box(
         modifier = modifier
             .scale(scale)
-            .height(33.dp)
+            .height(29.dp)
             .clip(RoundedCornerShape(50))
             .background(
                 Brush.horizontalGradient(
@@ -1635,7 +1597,7 @@ private fun GridActionPill(
                     )
                 )
             )
-            .border(0.9.dp, PillHighlightBorder.copy(alpha = 0.24f), RoundedCornerShape(50))
+            .border(0.8.dp, PillHighlightBorder.copy(alpha = 0.24f), RoundedCornerShape(50))
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(color = Color.White),
@@ -1648,90 +1610,31 @@ private fun GridActionPill(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .padding(horizontal = 3.dp, vertical = 1.dp)
         ) {
             if (drawableLogoRes != null) {
                 Image(
                     painter = painterResource(drawableLogoRes),
                     contentDescription = label,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(12.5.dp)
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = Color.White,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(11.5.dp)
                 )
             }
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(0.5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 8.4.sp,
-                lineHeight = 9.2.sp,
+                fontSize = 8.sp,
+                lineHeight = 8.8.sp,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun FeaturedPillButton(
-    label: String,
-    @DrawableRes logoRes: Int,
-    backgroundBrush: Brush,
-    borderColor: Color,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessHigh
-        ),
-        label = "featured_pill_scale"
-    )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .scale(scale)
-            .height(34.dp)
-            .clip(RoundedCornerShape(50))
-            .background(backgroundBrush)
-            .border(1.1.dp, borderColor, RoundedCornerShape(50))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(color = Color.White),
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp)
-            .testTag(tag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Image(
-                painter = painterResource(logoRes),
-                contentDescription = label,
-                modifier = Modifier.size(17.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1757,13 +1660,13 @@ private fun TopToggleChip(
             color = accentColor.copy(alpha = 0.72f)
         ),
         modifier = modifier
-            .height(27.dp)
+            .height(24.dp)
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1771,13 +1674,13 @@ private fun TopToggleChip(
                 imageVector = icon,
                 contentDescription = label,
                 tint = accentColor,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(11.dp)
             )
-            Spacer(Modifier.size(3.5.dp))
+            Spacer(Modifier.size(3.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.5.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
                 maxLines = 1,
