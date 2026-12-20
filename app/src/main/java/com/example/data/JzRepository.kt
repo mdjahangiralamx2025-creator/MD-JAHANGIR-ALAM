@@ -28,7 +28,7 @@ data class PersistedSettings(
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
-    val selectedBrowserId: String = "chrome",
+    val selectedBrowserId: String = "firefox",
     val selectedPhoneId: String = "s24_ultra",
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
@@ -77,7 +77,7 @@ class JzRepository(private val context: Context) {
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
             selectedBrowserId = prefs[Keys.SELECTED_BROWSER_ID]?.takeIf {
                 it == "custom" || it in setOf("brave", "firefox", "chrome", "opera", "edge", "vivaldi", "lemur", "quetta")
-            } ?: "chrome",
+            } ?: "firefox",
             selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID] ?: "s24_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),

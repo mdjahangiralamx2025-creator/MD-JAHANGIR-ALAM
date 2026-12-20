@@ -396,7 +396,30 @@ fun MainBrowserScreen(
                         .fillMaxWidth()
                         .background(ObsidianBg)
                 ) {
-                    key(uiState.webViewEpoch) {
+                    key(uiState.webViewEpoch, uiState.isGeckoEngine) {
+                        if (uiState.isGeckoEngine) {
+                            GeckoBrowserPane(
+                                initialUrl = uiState.currentUrl,
+                                desktopMode = uiState.desktopMode,
+                                customUserAgent = if (uiState.selectedDevice.isCustom) uiState.customUserAgent else null,
+                                darkModeEnabled = uiState.darkModeEnabled,
+                                onAttachSession = viewModel::attachGeckoSession,
+                                onDetachSession = viewModel::detachGeckoSession,
+                                onNavigationUpdate = { url, title, progress, isLoading, canBack, canFwd, clearErr ->
+                                    viewModel.updateWebNavigationState(
+                                        url = url,
+                                        title = title,
+                                        progress = progress,
+                                        isLoading = isLoading,
+                                        canGoBack = canBack,
+                                        canGoForward = canFwd,
+                                        clearError = clearErr
+                                    )
+                                },
+                                onPageError = { msg -> viewModel.reportPageError(msg) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
                         AndroidView(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -840,6 +863,7 @@ fun MainBrowserScreen(
                                 view.destroy()
                             }
                         )
+                        }
                     }
 
                     if (uiState.isLoading) {
@@ -1278,10 +1302,27 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
+                        val engineTag = if (uiState.isGeckoEngine) "Gecko" else "Chromium"
+                        val engineColor = if (uiState.isGeckoEngine) Color(0xFFFF7139) else CyanPrimary
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
                             uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"
                             else -> uiState.selectedDevice.name
+                        }
+                        Surface(
+                            color = engineColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(0.6.dp, engineColor.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = engineTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = engineColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
                         }
                         Text(
                             text = "${BuildConfig.VERSION_NAME} • $modeLabel",

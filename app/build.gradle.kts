@@ -11,7 +11,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.jzpro.mxbkqr"
-    minSdk = 24
+    minSdk = 26
     targetSdk = 36
     versionCode = 9
     versionName = "1.0.6"
@@ -99,6 +99,7 @@ dependencies {
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.webkit)
+  implementation(libs.mozilla.geckoview.omni)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

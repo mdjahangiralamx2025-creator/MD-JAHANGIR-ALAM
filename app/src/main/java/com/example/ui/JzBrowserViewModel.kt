@@ -14,10 +14,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.JzRepository
 import com.example.engine.CookieSnapshot
+import com.example.engine.GeckoEngineController
 import com.example.engine.ProxyCheckResult
 import com.example.engine.ProxyNetworkEngine
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
+import org.mozilla.geckoview.GeckoSession
 import com.example.model.CookieInputParser
 import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfile
@@ -71,9 +73,9 @@ data class BrowserUiState(
     val autoRotateProxyOnDelete: Boolean = false,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val selectedBrowserId: String = "chrome",
+    val selectedBrowserId: String = "firefox",
     val selectedPhoneId: String = "s24_ultra",
-    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("chrome", "s24_ultra"),
+    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("firefox", "s24_ultra"),
     val customUserAgent: String = "",
     val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
     val sessionNumber: Int = 1,
@@ -82,7 +84,10 @@ data class BrowserUiState(
     val activeCookiePreview: CookieSnapshot? = null,
     val showStartupTelegramNotice: Boolean = true,
     val darkModeEnabled: Boolean = true
-)
+) {
+    val isGeckoEngine: Boolean
+        get() = GeckoEngineController.isGeckoBrowser(selectedBrowserId)
+}
 
 sealed interface BrowserEffect {
     data class ShowTopStatus(val text: String) : BrowserEffect
@@ -198,6 +203,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private var webViewRef: WebView? = null
+    private var geckoSessionRef: GeckoSession? = null
     private var hasRedirectedThisSession = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkSignature: String = ""
@@ -382,6 +388,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun attachWebView(webView: WebView) {
+        geckoSessionRef = null
         webViewRef = webView
         webView.setNetworkAvailable(true)
         val state = uiState.value
@@ -395,6 +402,23 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = state.nativeStealthMode,
             proxyEnabled = state.proxyEnabled
         )
+    }
+
+    fun attachGeckoSession(session: GeckoSession) {
+        webViewRef = null
+        geckoSessionRef = session
+        val state = uiState.value
+        GeckoEngineController.applySessionMode(
+            session = session,
+            desktopMode = state.desktopMode,
+            customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
+        )
+    }
+
+    fun detachGeckoSession(session: GeckoSession) {
+        if (geckoSessionRef === session) {
+            geckoSessionRef = null
+        }
     }
 
     private fun syncWarmWebViewConfig(
@@ -444,6 +468,35 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         desktopZoomPercent: Int = uiState.value.desktopZoomPercent,
         mobileZoomPercent: Int = uiState.value.mobileZoomPercent
     ) {
+        val gs = geckoSessionRef
+        if (GeckoEngineController.isGeckoBrowser(profile.browserId)) {
+            val urlToLoad = targetUrl ?: uiState.value.currentUrl
+            _transient.update {
+                it.copy(
+                    currentUrl = urlToLoad,
+                    pageError = null,
+                    isSlowLoading = false,
+                    loadProgress = 12,
+                    isLoading = true
+                )
+            }
+            if (gs != null && gs.isOpen) {
+                GeckoEngineController.applySessionMode(
+                    session = gs,
+                    desktopMode = desktopMode,
+                    customUserAgent = if (profile.isCustom) profile.mobileUserAgent else null
+                )
+                restartLoadingWatchdog()
+                runCatching {
+                    gs.stop()
+                    gs.loadUri(normalizeUrl(urlToLoad))
+                }
+            } else {
+                _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1) }
+            }
+            return
+        }
+
         val wv = webViewRef
         if (wv == null) {
             _transient.update {
@@ -541,6 +594,14 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            runCatching {
+                gs.stop()
+                gs.loadUri(normalized)
+            }
+            return
+        }
         val wv = webViewRef
         if (wv != null) {
             WebViewPrivacyController.syncViewportForUrl(
@@ -661,6 +722,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goBack() {
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            if (uiState.value.canGoBack) runCatching { gs.goBack() }
+            return
+        }
         val wv = webViewRef
         if (wv != null) {
             if (wv.canGoBack()) wv.goBack()
@@ -670,6 +736,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goForward() {
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            if (uiState.value.canGoForward) runCatching { gs.goForward() }
+            return
+        }
         val wv = webViewRef
         if (wv != null) {
             if (wv.canGoForward()) wv.goForward()
@@ -746,6 +817,14 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            runCatching {
+                gs.stop()
+                gs.loadUri(URL_IG_HOME)
+            }
+            return
+        }
         if (wv != null) {
             wv.setNetworkAvailable(true)
             wv.stopLoading()
@@ -768,6 +847,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            val target = uiState.value.currentUrl.takeIf { it.startsWith("http") } ?: URL_IG_HOME
+            runCatching {
+                gs.stop()
+                gs.loadUri(normalizeUrl(target))
+            }
+            return
+        }
         if (wv != null) {
             wv.setNetworkAvailable(true)
             wv.stopLoading()
@@ -811,6 +899,44 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 isLoading = reloadAfter
             )
         }
+        if (state.isGeckoEngine) {
+            GeckoEngineController.clearAllSessionData(
+                context = getApplication(),
+                darkModeEnabled = state.darkModeEnabled
+            ) {
+                if (reloadAfter) {
+                    val activeGs = geckoSessionRef
+                    if (activeGs != null && activeGs.isOpen) {
+                        GeckoEngineController.applySessionMode(
+                            session = activeGs,
+                            desktopMode = state.desktopMode,
+                            customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
+                        )
+                        runCatching {
+                            activeGs.stop()
+                            activeGs.loadUri(cleanTarget)
+                        }
+                        restartLoadingWatchdog()
+                    } else {
+                        _transient.update {
+                            it.copy(
+                                currentUrl = cleanTarget,
+                                urlInput = "",
+                                pageError = null,
+                                isSlowLoading = false,
+                                loadProgress = 12,
+                                isLoading = true,
+                                webViewEpoch = it.webViewEpoch + 1
+                            )
+                        }
+                        restartLoadingWatchdog()
+                    }
+                    refreshExitIpSilently(delayMs = 800L)
+                }
+            }
+            return
+        }
+
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             if (reloadAfter) {
                 val shouldRotateProxy = state.autoRotateProxyOnDelete &&
@@ -982,6 +1108,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectBrowser(browserId: String, customUa: String? = null) {
         val state = uiState.value
+        val wasGecko = state.isGeckoEngine
+        val willBeGecko = GeckoEngineController.isGeckoBrowser(browserId)
+        val engineChanged = wasGecko != willBeGecko
         val effectiveCustomUa = customUa?.trim() ?: state.customUserAgent
         val profile = DeviceProfileCatalog.buildProfile(
             browserId = browserId,
@@ -989,22 +1118,39 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             customUa = effectiveCustomUa
         )
         val rotatedIdentity = IdentityGenerator.randomVirtualIdentity(profile.id)
-        _transient.update {
-            it.copy(
-                virtualIdentity = rotatedIdentity,
-                pageError = null
+        if (engineChanged) {
+            webViewRef = null
+            geckoSessionRef = null
+            _transient.update {
+                it.copy(
+                    virtualIdentity = rotatedIdentity,
+                    pageError = null,
+                    isSlowLoading = false,
+                    canGoBack = false,
+                    canGoForward = false,
+                    loadProgress = 12,
+                    isLoading = true,
+                    webViewEpoch = it.webViewEpoch + 1
+                )
+            }
+        } else {
+            _transient.update {
+                it.copy(
+                    virtualIdentity = rotatedIdentity,
+                    pageError = null
+                )
+            }
+            reloadCurrentOrLoad(
+                targetUrl = null,
+                profile = profile,
+                identity = rotatedIdentity,
+                nativeStealthMode = false
             )
         }
-        reloadCurrentOrLoad(
-            targetUrl = null,
-            profile = profile,
-            identity = rotatedIdentity,
-            nativeStealthMode = false
-        )
-        val statusMsg = if (profile.isCustom) {
-            "Custom User-Agent Applied"
-        } else {
-            "${profile.name} Applied"
+        val statusMsg = when {
+            profile.isCustom -> "Custom User-Agent Applied"
+            willBeGecko -> "Firefox (Real GeckoView Engine)"
+            else -> "${profile.name} (Chromium)"
         }
         _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         viewModelScope.launch {
