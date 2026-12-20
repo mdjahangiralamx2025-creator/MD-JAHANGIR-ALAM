@@ -514,15 +514,14 @@ fun MainBrowserScreen(
                                             if (isInternalOrBlank(url) || viewModel.uiState.value.pageError != null) {
                                                 return
                                             }
-                                            if (WebViewPrivacyController.isAccountsCenterUrl(url)) {
-                                                val latest = viewModel.uiState.value
-                                                WebViewPrivacyController.syncViewportForUrl(
-                                                    view,
-                                                    url,
-                                                    latest.desktopMode,
-                                                    latest.desktopZoomPercent
-                                                )
-                                            }
+                                            val latest = viewModel.uiState.value
+                                            WebViewPrivacyController.syncViewportForUrl(
+                                                view,
+                                                url,
+                                                latest.desktopMode,
+                                                latest.desktopZoomPercent,
+                                                latest.mobileZoomPercent
+                                            )
                                             viewModel.updateWebNavigationState(
                                                 url = url,
                                                 title = view.title,
@@ -565,7 +564,8 @@ fun MainBrowserScreen(
                                                     view,
                                                     finishedUrl,
                                                     latest.desktopMode,
-                                                    latest.desktopZoomPercent
+                                                    latest.desktopZoomPercent,
+                                                    latest.mobileZoomPercent
                                                 )
                                                 val lowerUrl = finishedUrl.lowercase()
                                                 if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
@@ -601,7 +601,8 @@ fun MainBrowserScreen(
                                                 view,
                                                 url,
                                                 latest.desktopMode,
-                                                latest.desktopZoomPercent
+                                                latest.desktopZoomPercent,
+                                                latest.mobileZoomPercent
                                             )
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
@@ -1193,6 +1194,9 @@ private fun TopBrowserDock(
     val activeBrowserBrand = remember(uiState.selectedBrowserId) {
         DeviceProfileCatalog.findBrowser(uiState.selectedBrowserId)
     }
+    val activePhoneSpec = remember(uiState.selectedPhoneId) {
+        DeviceProfileCatalog.findPhone(uiState.selectedPhoneId)
+    }
 
     Surface(
         color = SurfaceDock,
@@ -1242,6 +1246,18 @@ private fun TopBrowserDock(
                             .clickable(onClick = onOpenDeviceSheet)
                             .testTag("session_badge")
                     ) {
+                        if (!uiState.selectedDevice.isCustom) {
+                            Image(
+                                painter = painterResource(activeBrowserBrand.logoRes),
+                                contentDescription = activeBrowserBrand.name,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Image(
+                                painter = painterResource(activePhoneSpec.logoRes),
+                                contentDescription = activePhoneSpec.shortName,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
                             uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"

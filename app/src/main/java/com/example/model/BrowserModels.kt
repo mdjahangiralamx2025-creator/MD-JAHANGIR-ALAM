@@ -121,20 +121,20 @@ object DeviceProfileCatalog {
         BrowserBrand("yandex", "Yandex Browser", "Yandex", R.drawable.ic_browser_yandex, YANDEX_DESKTOP_WIN, " YaBrowser/24.10.1.121.00"),
         BrowserBrand("uc", "UC Browser", "UC Browser", R.drawable.ic_browser_uc, CHROME_DESKTOP_WIN, " UCBrowser/15.5.0.1419"),
         BrowserBrand("tor", "Tor Browser", "Tor", R.drawable.ic_browser_tor, TOR_DESKTOP_WIN, ""),
-        BrowserBrand("ddg", "DuckDuckGo", "DuckDuckGo", R.drawable.ic_browser_ddg, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("ddg", "DuckDuckGo", "DuckDuckGo", R.drawable.ic_browser_ddg, CHROME_DESKTOP_WIN, " DuckDuckGo/5"),
         BrowserBrand("vivaldi", "Vivaldi", "Vivaldi", R.drawable.ic_browser_vivaldi, CHROME_DESKTOP_WIN, " Vivaldi/7.0.3505.84"),
         BrowserBrand("opera_gx", "Opera GX", "Opera GX", R.drawable.ic_browser_opera_gx, OPERA_DESKTOP_WIN, " OPR/84.0.4446.81200"),
         BrowserBrand("mi_browser", "Mi Browser", "Mi Browser", R.drawable.ic_browser_mi, CHROME_DESKTOP_WIN, " MiuiBrowser/14.41.0"),
-        BrowserBrand("via", "Via Browser", "Via", R.drawable.ic_browser_via, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("via", "Via Browser", "Via", R.drawable.ic_browser_via, CHROME_DESKTOP_WIN, " Via/5.7.1"),
         BrowserBrand("aloha", "Aloha Browser", "Aloha", R.drawable.ic_browser_aloha, CHROME_DESKTOP_WIN, " AlohaBrowser/6.3.1"),
-        BrowserBrand("soul", "Soul Browser", "Soul", R.drawable.ic_browser_soul, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("puffin", "Puffin Browser", "Puffin", R.drawable.ic_browser_puffin, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("dolphin", "Dolphin Browser", "Dolphin", R.drawable.ic_browser_dolphin, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("phoenix", "Phoenix Browser", "Phoenix", R.drawable.ic_browser_phoenix, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("arc", "Arc Search", "Arc", R.drawable.ic_browser_arc, CHROME_DESKTOP_WIN, "")
+        BrowserBrand("soul", "Soul Browser", "Soul", R.drawable.ic_browser_soul, CHROME_DESKTOP_WIN, " SoulBrowser/1.4.0"),
+        BrowserBrand("puffin", "Puffin Browser", "Puffin", R.drawable.ic_browser_puffin, CHROME_DESKTOP_WIN, " Puffin/9.10.0.51791AP"),
+        BrowserBrand("dolphin", "Dolphin Browser", "Dolphin", R.drawable.ic_browser_dolphin, CHROME_DESKTOP_WIN, " Dolphin/12.3.1"),
+        BrowserBrand("phoenix", "Phoenix Browser", "Phoenix", R.drawable.ic_browser_phoenix, CHROME_DESKTOP_WIN, " Phoenix/14.2.0"),
+        BrowserBrand("arc", "Arc Search", "Arc", R.drawable.ic_browser_arc, CHROME_DESKTOP_WIN, " ArcMobile/1.0")
     )
 
-    // 48 real phone & tablet models across 22 global brands with logos + model & OS info
+    // 51 real phone & tablet models across 22 global brands with logos + model & OS info
     val phones: List<PhoneDeviceSpec> = listOf(
         // Samsung
         PhoneDeviceSpec("s25_ultra", "Galaxy S25 Ultra", "Galaxy S25 Ultra", R.drawable.ic_phone_samsung, "15", "Android 15", "SM-S938B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),

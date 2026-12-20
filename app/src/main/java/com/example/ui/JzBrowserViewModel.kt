@@ -62,8 +62,9 @@ data class BrowserUiState(
     val proxyValidationError: String? = null,
     val desktopMode: Boolean = false,
     val desktopZoomPercent: Int = WebViewPrivacyController.DEFAULT_DESKTOP_ZOOM_PERCENT,
+    val mobileZoomPercent: Int = WebViewPrivacyController.DEFAULT_MOBILE_ZOOM_PERCENT,
     val zoomPercent: Int = WebViewPrivacyController.DEFAULT_MOBILE_ZOOM_PERCENT,
-    val nativeStealthMode: Boolean = true,
+    val nativeStealthMode: Boolean = false,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
@@ -135,8 +136,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val lastExitIp: String = "",
         val isCheckingIp: Boolean = false,
         val activeCookiePreview: CookieSnapshot? = null,
-        val showStartupTelegramNotice: Boolean = true,
-        val mobileZoomPercent: Int = WebViewPrivacyController.DEFAULT_MOBILE_ZOOM_PERCENT
+        val showStartupTelegramNotice: Boolean = true
     )
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -169,7 +169,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             proxyValidationError = t.proxyValidationError,
             desktopMode = persisted.desktopMode,
             desktopZoomPercent = persisted.desktopZoomPercent,
-            zoomPercent = if (persisted.desktopMode) persisted.desktopZoomPercent else t.mobileZoomPercent,
+            mobileZoomPercent = persisted.mobileZoomPercent,
+            zoomPercent = if (persisted.desktopMode) persisted.desktopZoomPercent else persisted.mobileZoomPercent,
             nativeStealthMode = persisted.nativeStealthMode,
             fingerprintShield = persisted.fingerprintShield,
             autoMacOnDeleteEnabled = persisted.autoMacOnDeleteEnabled,
@@ -404,7 +405,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         nativeStealthMode: Boolean,
         proxyEnabled: Boolean,
         targetUrl: String? = null,
-        desktopZoomPercent: Int = uiState.value.desktopZoomPercent
+        desktopZoomPercent: Int = uiState.value.desktopZoomPercent,
+        mobileZoomPercent: Int = uiState.value.mobileZoomPercent
     ) {
         WebViewPrivacyController.configureWebViewSettings(
             webView = webView,
@@ -413,7 +415,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             softwareRenderMode = softwareRenderMode,
             nativeStealthMode = nativeStealthMode,
             targetUrl = targetUrl,
-            desktopZoomPercent = desktopZoomPercent
+            desktopZoomPercent = desktopZoomPercent,
+            mobileZoomPercent = mobileZoomPercent
         )
         WebViewPrivacyController.attachDocumentStartShield(
             webView = webView,
@@ -435,7 +438,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         softwareRenderMode: Boolean = uiState.value.softwareRenderMode,
         nativeStealthMode: Boolean = uiState.value.nativeStealthMode,
         proxyEnabled: Boolean = uiState.value.proxyEnabled,
-        desktopZoomPercent: Int = uiState.value.desktopZoomPercent
+        desktopZoomPercent: Int = uiState.value.desktopZoomPercent,
+        mobileZoomPercent: Int = uiState.value.mobileZoomPercent
     ) {
         val wv = webViewRef
         if (wv == null) {
@@ -463,7 +467,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = nativeStealthMode,
             proxyEnabled = proxyEnabled,
             targetUrl = urlToLoad,
-            desktopZoomPercent = desktopZoomPercent
+            desktopZoomPercent = desktopZoomPercent,
+            mobileZoomPercent = mobileZoomPercent
         )
         _transient.update {
             it.copy(
@@ -539,7 +544,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 webView = wv,
                 url = normalized,
                 desktopMode = uiState.value.desktopMode,
-                desktopZoomPercent = uiState.value.desktopZoomPercent
+                desktopZoomPercent = uiState.value.desktopZoomPercent,
+                mobileZoomPercent = uiState.value.mobileZoomPercent
             )
             wv.setNetworkAvailable(true)
             wv.stopLoading()
@@ -687,11 +693,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun updateZoom(rawPercent: Int) {
-        val next = rawPercent.coerceIn(
-            WebViewPrivacyController.MIN_ZOOM_PERCENT,
-            WebViewPrivacyController.MAX_ZOOM_PERCENT
-        )
         val state = uiState.value
+        val minAllowed = if (state.desktopMode) WebViewPrivacyController.MIN_ZOOM_PERCENT else 50
+        val next = rawPercent.coerceIn(minAllowed, WebViewPrivacyController.MAX_ZOOM_PERCENT)
         val wv = webViewRef
         if (state.desktopMode) {
             if (wv != null) {
@@ -699,19 +703,28 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     webView = wv,
                     url = wv.url ?: state.currentUrl,
                     desktopMode = true,
-                    desktopZoomPercent = next
+                    desktopZoomPercent = next,
+                    mobileZoomPercent = state.mobileZoomPercent
                 )
             }
             viewModelScope.launch {
                 repository.setDesktopZoomPercent(next)
             }
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Desktop Zoom: $next%"))
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Desktop Zoom Locked: $next%"))
         } else {
-            _transient.update { it.copy(mobileZoomPercent = next) }
             if (wv != null) {
-                wv.settings.textZoom = next
+                WebViewPrivacyController.syncViewportForUrl(
+                    webView = wv,
+                    url = wv.url ?: state.currentUrl,
+                    desktopMode = false,
+                    desktopZoomPercent = state.desktopZoomPercent,
+                    mobileZoomPercent = next
+                )
             }
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Zoom: $next%"))
+            viewModelScope.launch {
+                repository.setMobileZoomPercent(next)
+            }
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Zoom Locked: $next%"))
         }
     }
 
@@ -934,23 +947,21 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleDesktopMode() {
-        val next = !uiState.value.desktopMode
-        val wv = webViewRef
-        if (wv != null && !next) {
-            wv.settings.textZoom = _transient.value.mobileZoomPercent
-        }
+        val state = uiState.value
+        val next = !state.desktopMode
         reloadCurrentOrLoad(
             targetUrl = null,
             desktopMode = next,
-            desktopZoomPercent = uiState.value.desktopZoomPercent
+            desktopZoomPercent = state.desktopZoomPercent,
+            mobileZoomPercent = state.mobileZoomPercent
         )
         viewModelScope.launch {
             repository.setDesktopMode(next)
         }
         val statusMsg = if (next) {
-            "Desktop Mode: ${uiState.value.desktopZoomPercent}%"
+            "Desktop Mode Locked: ${state.desktopZoomPercent}%"
         } else {
-            "Mobile Mode: ${_transient.value.mobileZoomPercent}%"
+            "Mobile Mode Locked: ${state.mobileZoomPercent}%"
         }
         _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
     }
@@ -1020,6 +1031,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             identity = rotatedIdentity,
             nativeStealthMode = false
         )
+        _effects.tryEmit(BrowserEffect.ShowTopStatus("${profile.name} Applied"))
         viewModelScope.launch {
             repository.setNativeStealthMode(false)
             repository.setPhoneId(phoneId)

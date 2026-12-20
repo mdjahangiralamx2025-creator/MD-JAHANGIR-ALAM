@@ -595,6 +595,69 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
+            val activeBrowser = remember(uiState.selectedBrowserId) {
+                DeviceProfileCatalog.findBrowser(uiState.selectedBrowserId)
+            }
+            val activePhone = remember(uiState.selectedPhoneId) {
+                DeviceProfileCatalog.findPhone(uiState.selectedPhoneId)
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.55f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(activeBrowser.logoRes),
+                            contentDescription = activeBrowser.name,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Image(
+                            painter = painterResource(activePhone.logoRes),
+                            contentDescription = activePhone.name,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.selectedDevice.isCustom) {
+                                    "Active: Custom User-Agent"
+                                } else {
+                                    "${activeBrowser.name} • ${activePhone.shortName}"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyanPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${activePhone.modelCode} • ${activePhone.osLabel} • ${if (uiState.desktopMode) "Desktop ${uiState.desktopZoomPercent}%" else "Mobile ${uiState.mobileZoomPercent}%"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldLive,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (uiState.desktopMode) uiState.selectedDevice.desktopUserAgent else uiState.selectedDevice.mobileUserAgent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.5.sp,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                 border = BorderStroke(1.dp, BorderSubtle)

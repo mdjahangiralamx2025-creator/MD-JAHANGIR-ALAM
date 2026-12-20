@@ -72,9 +72,10 @@ object WebViewPrivacyController {
         profile: DeviceProfile,
         desktopMode: Boolean,
         softwareRenderMode: Boolean,
-        nativeStealthMode: Boolean = true,
+        nativeStealthMode: Boolean = false,
         targetUrl: String? = null,
-        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT
+        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT,
+        mobileZoomPercent: Int = DEFAULT_MOBILE_ZOOM_PERCENT
     ) {
         if (webView.layoutParams == null) {
             webView.layoutParams = ViewGroup.LayoutParams(
@@ -112,6 +113,7 @@ object WebViewPrivacyController {
         val isAccountsCenter = isAccountsCenterUrl(targetUrl ?: webView.url)
         val useDesktopScale = desktopMode && !isAccountsCenter
         val clampedDesktopZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
+        val clampedMobileZoom = mobileZoomPercent.coerceIn(50, MAX_ZOOM_PERCENT)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -119,11 +121,12 @@ object WebViewPrivacyController {
         settings.databaseEnabled = true
         settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
-        // Disable overview mode when explicit initial scale is applied to avoid double-shrinking
+        // Strictly lock zoom to the user's selected percentage (no pinch/double-tap resizing)
         settings.loadWithOverviewMode = false
-        settings.setSupportZoom(true)
-        settings.builtInZoomControls = true
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
         settings.displayZoomControls = false
+        settings.textZoom = if (useDesktopScale) 100 else clampedMobileZoom
         settings.setGeolocationEnabled(false)
         settings.saveFormData = false
         settings.javaScriptCanOpenWindowsAutomatically = true
@@ -154,7 +157,7 @@ object WebViewPrivacyController {
         desktopMode: Boolean,
         shieldEnabled: Boolean,
         blockWebRtc: Boolean,
-        nativeStealthMode: Boolean = true
+        nativeStealthMode: Boolean = false
     ) {
         val shieldScript = when {
             profile.isCustom -> {
@@ -517,6 +520,7 @@ object WebViewPrivacyController {
         val glRendererJs = JSONObject.quote(webglRenderer)
 
         val isFirefox = profile.browserId == "firefox" ||
+            profile.browserId == "tor" ||
             (profile.isCustom && (profile.mobileUserAgent.contains("Firefox/", ignoreCase = true) ||
                 profile.mobileUserAgent.contains("FxiOS/", ignoreCase = true)))
         val chMajorJs = JSONObject.quote(chromiumMajor)
@@ -538,6 +542,11 @@ object WebViewPrivacyController {
                 "brave" -> "Brave"
                 "vivaldi" -> "Vivaldi"
                 "samsung" -> "Samsung Internet"
+                "yandex" -> "Yandex"
+                "uc" -> "UC Browser"
+                "mi_browser" -> "Mi Browser"
+                "aloha" -> "Aloha Browser"
+                "ddg" -> "DuckDuckGo"
                 else -> "Google Chrome"
             }
             val brandJs = JSONObject.quote(brandName)
@@ -751,16 +760,23 @@ object WebViewPrivacyController {
         webView: WebView,
         url: String?,
         desktopMode: Boolean,
-        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT
+        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT,
+        mobileZoomPercent: Int = DEFAULT_MOBILE_ZOOM_PERCENT
     ) {
         val isAccountsCenter = isAccountsCenterUrl(url)
         val useDesktopScale = desktopMode && !isAccountsCenter
-        val clampedZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
+        val clampedDesktopZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
+        val clampedMobileZoom = mobileZoomPercent.coerceIn(50, MAX_ZOOM_PERCENT)
         webView.settings.loadWithOverviewMode = false
-        webView.setInitialScale(if (useDesktopScale) clampedZoom else 0)
-        if (useDesktopScale || isAccountsCenter) {
-            webView.evaluateJavascript(buildViewportZoomJs(desktopMode, url, clampedZoom), null)
-        }
+        webView.settings.setSupportZoom(false)
+        webView.settings.builtInZoomControls = false
+        webView.settings.displayZoomControls = false
+        webView.settings.textZoom = if (useDesktopScale) 100 else clampedMobileZoom
+        webView.setInitialScale(if (useDesktopScale) clampedDesktopZoom else 0)
+        webView.evaluateJavascript(
+            buildViewportZoomJs(desktopMode, url, clampedDesktopZoom),
+            null
+        )
     }
 
     fun buildViewportZoomJs(
@@ -772,22 +788,40 @@ object WebViewPrivacyController {
         val clampedZoom = zoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
         val scaleStr = String.format(Locale.US, "%.2f", clampedZoom / 100.0)
         val content = if (useMobileResponsive) {
-            "width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes"
+            "width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
         } else {
-            "width=1280, initial-scale=$scaleStr, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
+            "width=1280, initial-scale=$scaleStr, minimum-scale=$scaleStr, maximum-scale=$scaleStr, user-scalable=no"
         }
         val resetScroll = if (useMobileResponsive) "try{window.scrollTo(0,0);}catch(e){}" else ""
         return """
             (function() {
               try {
-                var meta = document.querySelector('meta[name="viewport"]');
-                if (meta) {
-                  meta.setAttribute('content', '$content');
-                } else {
-                  meta = document.createElement('meta');
-                  meta.name = 'viewport';
-                  meta.content = '$content';
-                  if (document.head) document.head.appendChild(meta);
+                var target = '$content';
+                window.__jzVpContent = target;
+                function applyLock() {
+                  var c = window.__jzVpContent || target;
+                  var meta = document.querySelector('meta[name="viewport"]');
+                  if (meta) {
+                    if (meta.getAttribute('content') !== c) {
+                      meta.setAttribute('content', c);
+                    }
+                  } else if (document.head) {
+                    meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    meta.content = c;
+                    document.head.appendChild(meta);
+                  }
+                }
+                applyLock();
+                if (!window.__jzVpObserver && window.MutationObserver && document.documentElement) {
+                  var obs = new MutationObserver(function() { applyLock(); });
+                  obs.observe(document.head || document.documentElement, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['content']
+                  });
+                  window.__jzVpObserver = obs;
                 }
                 $resetScroll
               } catch (e) {}

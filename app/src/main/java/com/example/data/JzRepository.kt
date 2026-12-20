@@ -24,6 +24,7 @@ data class PersistedSettings(
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
     val desktopZoomPercent: Int = 58,
+    val mobileZoomPercent: Int = 100,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
@@ -33,7 +34,7 @@ data class PersistedSettings(
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val nativeStealthMode: Boolean = true,
+    val nativeStealthMode: Boolean = false,
     val autoRotateProxyOnDelete: Boolean = false
 )
 
@@ -46,6 +47,7 @@ class JzRepository(private val context: Context) {
         val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
         val DESKTOP_MODE = booleanPreferencesKey("desktop_mode")
         val DESKTOP_ZOOM_PERCENT = intPreferencesKey("desktop_zoom_percent")
+        val MOBILE_ZOOM_PERCENT = intPreferencesKey("mobile_zoom_percent")
         val FINGERPRINT_SHIELD = booleanPreferencesKey("fingerprint_shield")
         val AUTO_MAC_ON_DELETE = booleanPreferencesKey("auto_mac_on_delete")
         val AUTO_MAC_10S = booleanPreferencesKey("auto_mac_10s")
@@ -67,6 +69,7 @@ class JzRepository(private val context: Context) {
             proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
             desktopZoomPercent = (prefs[Keys.DESKTOP_ZOOM_PERCENT] ?: 58).coerceIn(30, 150),
+            mobileZoomPercent = (prefs[Keys.MOBILE_ZOOM_PERCENT] ?: 100).coerceIn(50, 150),
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
@@ -76,7 +79,7 @@ class JzRepository(private val context: Context) {
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
-            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: true,
+            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: false,
             autoRotateProxyOnDelete = prefs[Keys.AUTO_ROTATE_PROXY_ON_DELETE] ?: false
         )
     }
@@ -105,6 +108,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setDesktopZoomPercent(percent: Int) {
         context.jzDataStore.edit { it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150) }
+    }
+
+    suspend fun setMobileZoomPercent(percent: Int) {
+        context.jzDataStore.edit { it[Keys.MOBILE_ZOOM_PERCENT] = percent.coerceIn(50, 150) }
     }
 
     suspend fun setFingerprintShield(enabled: Boolean) {
