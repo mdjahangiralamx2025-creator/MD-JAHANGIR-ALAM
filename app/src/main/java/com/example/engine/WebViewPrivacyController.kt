@@ -36,7 +36,7 @@ data class CookieSnapshot(
 
 object WebViewPrivacyController {
 
-    const val DEFAULT_DESKTOP_ZOOM_PERCENT = 58
+    const val DEFAULT_DESKTOP_ZOOM_PERCENT = 50
     const val DEFAULT_MOBILE_ZOOM_PERCENT = 100
     const val MIN_ZOOM_PERCENT = 30
     const val MAX_ZOOM_PERCENT = 150
@@ -83,7 +83,7 @@ object WebViewPrivacyController {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        webView.setBackgroundColor(Color.rgb(13, 17, 23))
+        webView.setBackgroundColor(Color.rgb(17, 18, 20))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -276,10 +276,47 @@ object WebViewPrivacyController {
                 }
             }.start()
             val cookieManager = CookieManager.getInstance()
+            val preservedLangCookies = readPreservedLanguageCookies(cookieManager)
             cookieManager.removeSessionCookies(null)
             cookieManager.removeAllCookies {
+                restorePreservedLanguageCookies(cookieManager, preservedLangCookies)
                 onDone()
                 Thread { runCatching { cookieManager.flush() } }.start()
+            }
+        }
+    }
+
+    private val languageCookieKeys = setOf("lang", "ig_lang", "locale")
+
+    private fun readPreservedLanguageCookies(cm: CookieManager): List<Pair<String, String>> {
+        val origins = listOf(
+            "https://www.instagram.com/" to ".instagram.com",
+            "https://www.facebook.com/" to ".facebook.com"
+        )
+        val saved = mutableListOf<Pair<String, String>>()
+        origins.forEach { (origin, domain) ->
+            val raw = runCatching { cm.getCookie(origin).orEmpty() }.getOrDefault("")
+            raw.split(";").forEach { part ->
+                val trimmed = part.trim()
+                val eq = trimmed.indexOf('=')
+                if (eq > 0) {
+                    val key = trimmed.substring(0, eq).trim()
+                    val value = trimmed.substring(eq + 1).replace(";", "").replace("\r", "").replace("\n", "").trim()
+                    if (key.lowercase(Locale.US) in languageCookieKeys && value.isNotBlank()) {
+                        saved.add(origin to "$key=$value; Domain=$domain; Path=/; Secure")
+                    }
+                }
+            }
+        }
+        return saved
+    }
+
+    private fun restorePreservedLanguageCookies(cm: CookieManager, cookies: List<Pair<String, String>>) {
+        if (cookies.isEmpty()) return
+        runCatching {
+            cm.setAcceptCookie(true)
+            cookies.forEach { (origin, cookieHeader) ->
+                cm.setCookie(origin, cookieHeader)
             }
         }
     }
@@ -790,7 +827,7 @@ object WebViewPrivacyController {
         val content = if (useMobileResponsive) {
             "width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
         } else {
-            "width=1280, initial-scale=$scaleStr, minimum-scale=$scaleStr, maximum-scale=$scaleStr, user-scalable=no"
+            "width=720, initial-scale=$scaleStr, minimum-scale=$scaleStr, maximum-scale=$scaleStr, user-scalable=no"
         }
         val resetScroll = if (useMobileResponsive) "try{window.scrollTo(0,0);}catch(e){}" else ""
         return """

@@ -129,9 +129,9 @@ class ExampleUnitTest {
     assertTrue(js2fa.contains("width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"))
     assertFalse(js2fa.contains("initial-scale=0.35"))
 
-    val jsDesktop = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, igHome, 58)
-    assertTrue(jsDesktop.contains("width=1280"))
-    assertTrue(jsDesktop.contains("initial-scale=0.58, minimum-scale=0.58, maximum-scale=0.58, user-scalable=no"))
+    val jsDesktop = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, igHome, 50)
+    assertTrue(jsDesktop.contains("width=720"))
+    assertTrue(jsDesktop.contains("initial-scale=0.50, minimum-scale=0.50, maximum-scale=0.50, user-scalable=no"))
     assertFalse(jsDesktop.contains("initial-scale=0.35"))
   }
 }

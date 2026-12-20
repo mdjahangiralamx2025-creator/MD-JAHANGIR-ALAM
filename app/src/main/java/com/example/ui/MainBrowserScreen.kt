@@ -421,7 +421,7 @@ fun MainBrowserScreen(
                                                 view.stopLoading()
                                                 view.loadDataWithBaseURL(
                                                     "https://jzpro.local/",
-                                                    "<html><body style=\"margin:0;background:#0D1117;\"></body></html>",
+                                                    "<html><body style=\"margin:0;background:#111214;\"></body></html>",
                                                     "text/html",
                                                     "UTF-8",
                                                     null
@@ -1217,7 +1217,7 @@ private fun TopBrowserDock(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.2.dp, CyanPrimary.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, BorderSubtle),
                     color = ObsidianBg,
                     modifier = Modifier.size(30.dp)
                 ) {
@@ -1233,8 +1233,8 @@ private fun TopBrowserDock(
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CyanPrimary,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1276,9 +1276,9 @@ private fun TopBrowserDock(
 
                 // Direct Telegram Channel Button with Real Telegram Logo
                 Surface(
-                    color = Color(0xFF0088CC),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.7f)),
+                    color = SurfaceCard,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier
                         .clickable(onClick = onOpenTelegram)
                         .testTag("header_telegram_btn")
@@ -1297,8 +1297,8 @@ private fun TopBrowserDock(
                             text = "Telegram",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1307,18 +1307,13 @@ private fun TopBrowserDock(
 
                 // Active Proxy / Live VPN IP Pill
                 Surface(
-                    color = when {
-                        uiState.proxyEnabled -> EmeraldLive
-                        uiState.lastExitIp.isNotBlank() -> SurfaceCard
-                        else -> SurfaceCard
-                    },
-                    shape = RoundedCornerShape(50),
+                    color = if (uiState.proxyEnabled) BtnProxyOn else SurfaceCard,
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(
                         1.dp,
                         when {
-                            uiState.proxyEnabled -> Color.White.copy(alpha = 0.35f)
-                            uiState.lastExitIp.isNotBlank() -> CyanPrimary.copy(alpha = 0.65f)
-                            else -> BtnProxyOff.copy(alpha = 0.6f)
+                            uiState.proxyEnabled -> EmeraldLive.copy(alpha = 0.7f)
+                            else -> BorderSubtle
                         }
                     ),
                     modifier = Modifier
@@ -1328,7 +1323,7 @@ private fun TopBrowserDock(
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1336,9 +1331,9 @@ private fun TopBrowserDock(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        uiState.proxyEnabled -> Color.White
+                                        uiState.proxyEnabled -> Color(0xFF4ADE80)
                                         uiState.lastExitIp.isNotBlank() -> CyanPrimary
-                                        else -> BtnProxyOff
+                                        else -> TextMuted
                                     }
                                 )
                         )
@@ -1352,8 +1347,8 @@ private fun TopBrowserDock(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (uiState.proxyEnabled) Color.White else TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (uiState.proxyEnabled) Color(0xFFA7F3D0) else TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1367,13 +1362,14 @@ private fun TopBrowserDock(
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(SurfaceCard)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
                         .clickable { controlsExpanded = !controlsExpanded }
                         .testTag("toggle_grid_btn")
                 ) {
                     Icon(
                         imageVector = if (controlsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
                         contentDescription = "Toggle control buttons",
-                        tint = CyanPrimary,
+                        tint = TextSecondary,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -1551,12 +1547,7 @@ private fun TopBrowserDock(
                         .minimumInteractiveComponentSize()
                         .size(31.dp)
                         .clip(CircleShape)
-                        .border(1.dp, PillHighlightBorder, CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(BtnProxyOff, BtnProxyOn)
-                            )
-                        )
+                        .background(CyanPrimary)
                         .clickable(onClick = onGoUrl)
                         .testTag("go_url_button")
                 ) {
@@ -1575,16 +1566,19 @@ private fun TopBrowserDock(
                 enter = expandVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeIn(tween(120)),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(100))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     // Row 1: Delete | IG | FB | FB UID
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         GridActionPill(
                             label = "Delete",
                             icon = Icons.Rounded.DeleteSweep,
                             bgColor = BtnDeleteData,
+                            borderColor = Color(0xFF5D2D34),
+                            iconTint = Color(0xFFF2747C),
+                            textColor = Color(0xFFF6D6D9),
                             tag = "btn_delete_data",
                             onClick = onDeleteData,
                             modifier = Modifier.weight(1f)
@@ -1621,12 +1615,13 @@ private fun TopBrowserDock(
                     // Row 2: MAC | Desktop | Browser | Reload
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         GridActionPill(
                             label = "MAC",
                             icon = Icons.Rounded.Fingerprint,
                             bgColor = BtnMacChanger,
+                            iconTint = Color(0xFF93B4F7),
                             tag = "btn_mac_changer",
                             onClick = onMacReset,
                             modifier = Modifier.weight(1f)
@@ -1635,6 +1630,9 @@ private fun TopBrowserDock(
                             label = if (uiState.desktopMode) "Desktop ON" else "Desktop",
                             icon = if (uiState.desktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.Smartphone,
                             bgColor = if (uiState.desktopMode) BtnDesktopActive else BtnDesktopOff,
+                            borderColor = if (uiState.desktopMode) EmeraldLive.copy(alpha = 0.72f) else PillHighlightBorder,
+                            iconTint = if (uiState.desktopMode) Color(0xFF6EE7B7) else TextSecondary,
+                            textColor = if (uiState.desktopMode) Color(0xFFD1FAE5) else TextPrimary,
                             tag = "btn_desktop_toggle",
                             onClick = onToggleDesktop,
                             modifier = Modifier.weight(1f)
@@ -1652,6 +1650,7 @@ private fun TopBrowserDock(
                             label = "Reload",
                             icon = Icons.Rounded.Refresh,
                             bgColor = BtnReload,
+                            iconTint = TextSecondary,
                             tag = "btn_reload",
                             onClick = onReload,
                             modifier = Modifier.weight(1f)
@@ -1661,12 +1660,13 @@ private fun TopBrowserDock(
                     // Row 3: Copy Cookies | Cookies Login | Full Screen | Proxy
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         GridActionPill(
                             label = "Copy Cookies",
                             icon = Icons.Rounded.Cookie,
                             bgColor = BtnCopyCookies,
+                            iconTint = TextSecondary,
                             tag = "btn_copy_cookies",
                             onClick = onCopyCookies,
                             modifier = Modifier.weight(1f)
@@ -1675,6 +1675,7 @@ private fun TopBrowserDock(
                             label = "Cookies Login",
                             icon = Icons.Rounded.Key,
                             bgColor = BtnSheet,
+                            iconTint = TextSecondary,
                             tag = "btn_cookies_login",
                             onClick = onOpenCookiesLogin,
                             modifier = Modifier.weight(1f)
@@ -1683,6 +1684,7 @@ private fun TopBrowserDock(
                             label = "Full Screen",
                             icon = Icons.Rounded.Fullscreen,
                             bgColor = BtnClearView,
+                            iconTint = TextSecondary,
                             tag = "btn_clear_view",
                             onClick = onFullScreen,
                             modifier = Modifier.weight(1f)
@@ -1690,7 +1692,10 @@ private fun TopBrowserDock(
                         GridActionPill(
                             label = if (uiState.proxyEnabled) "Proxy ON" else "Proxy",
                             icon = Icons.Rounded.VpnLock,
-                            bgColor = if (uiState.proxyEnabled) EmeraldLive else BtnProxyOff,
+                            bgColor = if (uiState.proxyEnabled) BtnProxyOn else BtnProxyOff,
+                            borderColor = if (uiState.proxyEnabled) EmeraldLive.copy(alpha = 0.72f) else PillHighlightBorder,
+                            iconTint = if (uiState.proxyEnabled) Color(0xFF6EE7B7) else TextSecondary,
+                            textColor = if (uiState.proxyEnabled) Color(0xFFD1FAE5) else TextPrimary,
                             tag = "btn_proxy_toggle",
                             onClick = onToggleProxy,
                             modifier = Modifier.weight(1f)
@@ -1710,6 +1715,9 @@ private fun GridActionPill(
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    borderColor: Color = PillHighlightBorder,
+    iconTint: Color = TextPrimary,
+    textColor: Color = TextPrimary,
     @DrawableRes drawableLogoRes: Int? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1727,24 +1735,22 @@ private fun GridActionPill(
         animationSpec = tween(120),
         label = "pill_bg"
     )
+    val animatedBorder by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(120),
+        label = "pill_border"
+    )
 
     Box(
         modifier = modifier
             .scale(scale)
-            .height(29.dp)
-            .clip(RoundedCornerShape(50))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        animatedBg,
-                        animatedBg.copy(alpha = 0.84f)
-                    )
-                )
-            )
-            .border(0.8.dp, PillHighlightBorder.copy(alpha = 0.24f), RoundedCornerShape(50))
+            .height(31.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(animatedBg)
+            .border(0.8.dp, animatedBorder, RoundedCornerShape(9.dp))
             .clickable(
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(color = Color.White),
+                indication = androidx.compose.material3.ripple(color = TextPrimary.copy(alpha = 0.25f)),
                 onClick = onClick
             )
             .testTag(tag)
@@ -1760,24 +1766,24 @@ private fun GridActionPill(
                 Image(
                     painter = painterResource(drawableLogoRes),
                     contentDescription = label,
-                    modifier = Modifier.size(12.5.dp)
+                    modifier = Modifier.size(13.dp)
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = Color.White,
-                    modifier = Modifier.size(11.5.dp)
+                    tint = iconTint,
+                    modifier = Modifier.size(12.5.dp)
                 )
             }
-            Spacer(Modifier.height(0.5.dp))
+            Spacer(Modifier.height(1.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                fontSize = 8.sp,
-                lineHeight = 8.8.sp,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+                fontSize = 8.4.sp,
+                lineHeight = 9.2.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -1797,15 +1803,15 @@ private fun TopToggleChip(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = accentColor.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(50),
+        color = SurfaceCard,
+        shape = RoundedCornerShape(7.dp),
         border = BorderStroke(
-            width = 1.dp,
-            color = accentColor.copy(alpha = 0.72f)
+            width = 0.8.dp,
+            color = BorderSubtle
         ),
         modifier = modifier
-            .height(24.dp)
-            .clip(RoundedCornerShape(50))
+            .height(25.dp)
+            .clip(RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {
@@ -1818,14 +1824,14 @@ private fun TopToggleChip(
                 imageVector = icon,
                 contentDescription = label,
                 tint = accentColor,
-                modifier = Modifier.size(11.dp)
+                modifier = Modifier.size(11.5.dp)
             )
-            Spacer(Modifier.size(3.dp))
+            Spacer(Modifier.size(3.5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 9.2.sp,
+                fontWeight = FontWeight.Medium,
                 color = TextPrimary,
                 maxLines = 1,
                 softWrap = false,
@@ -1900,14 +1906,14 @@ private fun BrowserBottomBar(
                 Icon(
                     Icons.Rounded.Home,
                     contentDescription = "Instagram Home",
-                    tint = CyanPrimary,
+                    tint = TextPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(8.dp),
                 color = SurfaceCard,
-                border = BorderStroke(1.dp, BorderSubtle),
+                border = BorderStroke(0.8.dp, BorderSubtle),
                 modifier = Modifier
                     .padding(horizontal = 2.dp)
                     .height(34.dp)
@@ -1929,7 +1935,7 @@ private fun BrowserBottomBar(
                         Icon(
                             Icons.Rounded.Remove,
                             contentDescription = "Zoom out",
-                            tint = TextPrimary,
+                            tint = TextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -1944,9 +1950,9 @@ private fun BrowserBottomBar(
                     ) {
                         Text(
                             text = "$zoomPercent%",
-                            color = CyanPrimary,
+                            color = TextPrimary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
                     }
@@ -1961,7 +1967,7 @@ private fun BrowserBottomBar(
                         Icon(
                             Icons.Rounded.Add,
                             contentDescription = "Zoom in",
-                            tint = TextPrimary,
+                            tint = TextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
