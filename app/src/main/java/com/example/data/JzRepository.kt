@@ -35,7 +35,8 @@ data class PersistedSettings(
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
     val nativeStealthMode: Boolean = false,
-    val autoRotateProxyOnDelete: Boolean = false
+    val autoRotateProxyOnDelete: Boolean = false,
+    val darkModeEnabled: Boolean = true
 )
 
 class JzRepository(private val context: Context) {
@@ -59,6 +60,7 @@ class JzRepository(private val context: Context) {
         val AUTO_TWO_FACTOR = booleanPreferencesKey("auto_two_factor")
         val NATIVE_STEALTH_MODE = booleanPreferencesKey("native_stealth_mode")
         val AUTO_ROTATE_PROXY_ON_DELETE = booleanPreferencesKey("auto_rotate_proxy_on_delete")
+        val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -73,14 +75,17 @@ class JzRepository(private val context: Context) {
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
-            selectedBrowserId = prefs[Keys.SELECTED_BROWSER_ID] ?: "chrome",
+            selectedBrowserId = prefs[Keys.SELECTED_BROWSER_ID]?.takeIf {
+                it == "custom" || it in setOf("brave", "firefox", "chrome", "opera", "edge", "vivaldi", "lemur", "quetta")
+            } ?: "chrome",
             selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID] ?: "s24_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
             nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: false,
-            autoRotateProxyOnDelete = prefs[Keys.AUTO_ROTATE_PROXY_ON_DELETE] ?: false
+            autoRotateProxyOnDelete = prefs[Keys.AUTO_ROTATE_PROXY_ON_DELETE] ?: false,
+            darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: true
         )
     }
 
@@ -157,6 +162,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setAutoRotateProxyOnDelete(enabled: Boolean) {
         context.jzDataStore.edit { it[Keys.AUTO_ROTATE_PROXY_ON_DELETE] = enabled }
+    }
+
+    suspend fun setDarkMode(enabled: Boolean) {
+        context.jzDataStore.edit { it[Keys.DARK_MODE_ENABLED] = enabled }
     }
 
     private fun encodeProxies(list: List<ProxyItem>): String {

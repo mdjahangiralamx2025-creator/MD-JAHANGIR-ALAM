@@ -95,43 +95,21 @@ object DeviceProfileCatalog {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0"
     private const val CHROME_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    private const val SAFARI_DESKTOP_MAC =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
     private const val FIREFOX_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
-    private const val TOR_DESKTOP_WIN =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val EDGE_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
-    private const val YANDEX_DESKTOP_WIN =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 YaBrowser/24.10.1.0 Safari/537.36"
 
-    // 24 real web browsers with distinct logos & compatible User-Agents
+    // 8 selected web browsers with real brand logos & standard User-Agents
     val browsers: List<BrowserBrand> = listOf(
-        BrowserBrand("opera", "Opera", "Opera", R.drawable.ic_browser_opera, OPERA_DESKTOP_WIN, " OPR/85.1.4480.82110"),
-        BrowserBrand("chrome", "Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("kiwi", "Kiwi Browser", "Kiwi", R.drawable.ic_browser_kiwi, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("quetta", "Quetta Browser", "Quetta", R.drawable.ic_browser_quetta, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("lemur", "Lemur Browser", "Lemur", R.drawable.ic_browser_lemur, CHROME_DESKTOP_WIN, ""),
         BrowserBrand("brave", "Brave", "Brave", R.drawable.ic_browser_brave, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("safari", "Safari", "Safari", R.drawable.ic_browser_safari, SAFARI_DESKTOP_MAC, ""),
         BrowserBrand("firefox", "Firefox", "Firefox", R.drawable.ic_browser_firefox, FIREFOX_DESKTOP_WIN, ""),
-        BrowserBrand("edge", "Edge", "Edge", R.drawable.ic_browser_edge, EDGE_DESKTOP_WIN, " EdgA/131.0.2903.78"),
-        BrowserBrand("samsung", "Samsung Internet", "Samsung", R.drawable.ic_browser_samsung, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("yandex", "Yandex Browser", "Yandex", R.drawable.ic_browser_yandex, YANDEX_DESKTOP_WIN, " YaBrowser/24.10.1.121.00"),
-        BrowserBrand("uc", "UC Browser", "UC Browser", R.drawable.ic_browser_uc, CHROME_DESKTOP_WIN, " UCBrowser/15.5.0.1419"),
-        BrowserBrand("tor", "Tor Browser", "Tor", R.drawable.ic_browser_tor, TOR_DESKTOP_WIN, ""),
-        BrowserBrand("ddg", "DuckDuckGo", "DuckDuckGo", R.drawable.ic_browser_ddg, CHROME_DESKTOP_WIN, " DuckDuckGo/5"),
+        BrowserBrand("chrome", "Google Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("opera", "Opera", "Opera", R.drawable.ic_browser_opera, OPERA_DESKTOP_WIN, " OPR/85.1.4480.82110"),
+        BrowserBrand("edge", "Microsoft Edge", "Edge", R.drawable.ic_browser_edge, EDGE_DESKTOP_WIN, " EdgA/131.0.2903.78"),
         BrowserBrand("vivaldi", "Vivaldi", "Vivaldi", R.drawable.ic_browser_vivaldi, CHROME_DESKTOP_WIN, " Vivaldi/7.0.3505.84"),
-        BrowserBrand("opera_gx", "Opera GX", "Opera GX", R.drawable.ic_browser_opera_gx, OPERA_DESKTOP_WIN, " OPR/84.0.4446.81200"),
-        BrowserBrand("mi_browser", "Mi Browser", "Mi Browser", R.drawable.ic_browser_mi, CHROME_DESKTOP_WIN, " MiuiBrowser/14.41.0"),
-        BrowserBrand("via", "Via Browser", "Via", R.drawable.ic_browser_via, CHROME_DESKTOP_WIN, " Via/5.7.1"),
-        BrowserBrand("aloha", "Aloha Browser", "Aloha", R.drawable.ic_browser_aloha, CHROME_DESKTOP_WIN, " AlohaBrowser/6.3.1"),
-        BrowserBrand("soul", "Soul Browser", "Soul", R.drawable.ic_browser_soul, CHROME_DESKTOP_WIN, " SoulBrowser/1.4.0"),
-        BrowserBrand("puffin", "Puffin Browser", "Puffin", R.drawable.ic_browser_puffin, CHROME_DESKTOP_WIN, " Puffin/9.10.0.51791AP"),
-        BrowserBrand("dolphin", "Dolphin Browser", "Dolphin", R.drawable.ic_browser_dolphin, CHROME_DESKTOP_WIN, " Dolphin/12.3.1"),
-        BrowserBrand("phoenix", "Phoenix Browser", "Phoenix", R.drawable.ic_browser_phoenix, CHROME_DESKTOP_WIN, " Phoenix/14.2.0"),
-        BrowserBrand("arc", "Arc Search", "Arc", R.drawable.ic_browser_arc, CHROME_DESKTOP_WIN, " ArcMobile/1.0")
+        BrowserBrand("lemur", "Lemur Browser", "Lemur", R.drawable.ic_browser_lemur, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("quetta", "Quetta Browser", "Quetta", R.drawable.ic_browser_quetta, CHROME_DESKTOP_WIN, "")
     )
 
     // 51 real phone & tablet models across 22 global brands with logos + model & OS info
@@ -238,43 +216,39 @@ object DeviceProfileCatalog {
                 phoneId = phoneId
             )
         }
-        val browser = browsers.firstOrNull { it.id == browserId } ?: browsers.first()
+        val browser = browsers.firstOrNull { it.id == browserId } ?: browsers.firstOrNull { it.id == "chrome" } ?: browsers.first()
         val phone = phones.firstOrNull { it.id == phoneId } ?: phones.first()
-        val isFirefoxFamily = browser.id == "firefox" || browser.id == "tor"
+        val isFirefox = browser.id == "firefox"
         val isIpad = phone.platform == "iPad"
 
         val mobileUa = when {
             phone.isDesktopOnly -> browser.desktopUa
-            isFirefoxFamily && phone.isIos -> {
-                val ver = if (browser.id == "tor") "128.0" else "133.0"
+            isFirefox && phone.isIos -> {
                 if (isIpad) {
-                    "Mozilla/5.0 (iPad; CPU OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/$ver Mobile/15E148 Safari/605.1.15"
+                    "Mozilla/5.0 (iPad; CPU OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"
                 } else {
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/$ver Mobile/15E148 Safari/605.1.15"
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"
                 }
             }
-            isFirefoxFamily -> {
-                val ver = if (browser.id == "tor") "128.0" else "133.0"
-                "Mozilla/5.0 (Android ${phone.androidVersion}; Mobile; rv:$ver) Gecko/$ver Firefox/$ver"
+            isFirefox -> {
+                "Mozilla/5.0 (Android ${phone.androidVersion}; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
             }
-            browser.id == "safari" || phone.isIos -> {
+            phone.isIos -> {
                 val osVerDot = phone.androidVersion.replace("_", ".")
                 if (isIpad) {
                     "Mozilla/5.0 (iPad; CPU OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$osVerDot Mobile/15E148 Safari/604.1"
                 } else {
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS ${if (phone.isIos) phone.androidVersion else "18_2"} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${if (phone.isIos) osVerDot else "18.2"} Mobile/15E148 Safari/604.1"
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS ${phone.androidVersion} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/$osVerDot Mobile/15E148 Safari/604.1"
                 }
             }
-            browser.id == "samsung" ->
-                "Mozilla/5.0 (Linux; Android ${phone.androidVersion}; ${phone.modelCode}) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36"
             else ->
                 "Mozilla/5.0 (Linux; Android ${phone.androidVersion}; ${phone.modelCode}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36${browser.uaSuffix}"
         }
 
-        val effectivePlatform = if (browser.id == "safari" && !phone.isIos && !phone.isDesktopOnly) "iPhone" else phone.platform
+        val effectivePlatform = phone.platform
         val effectiveVendor = when {
-            isFirefoxFamily -> ""
-            browser.id == "safari" || phone.isIos -> "Apple Computer, Inc."
+            isFirefox -> ""
+            phone.isIos -> "Apple Computer, Inc."
             else -> phone.vendor
         }
 

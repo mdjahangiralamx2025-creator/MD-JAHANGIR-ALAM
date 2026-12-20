@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.JzBrowserViewModel
 import com.example.ui.MainBrowserScreen
@@ -14,8 +16,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            JzProTheme {
-                val browserViewModel: JzBrowserViewModel = viewModel()
+            val browserViewModel: JzBrowserViewModel = viewModel()
+            val uiState by browserViewModel.uiState.collectAsStateWithLifecycle()
+            JzProTheme(darkTheme = uiState.darkModeEnabled) {
                 MainBrowserScreen(viewModel = browserViewModel)
             }
         }

@@ -80,7 +80,8 @@ data class BrowserUiState(
     val lastExitIp: String = "",
     val isCheckingIp: Boolean = false,
     val activeCookiePreview: CookieSnapshot? = null,
-    val showStartupTelegramNotice: Boolean = true
+    val showStartupTelegramNotice: Boolean = true,
+    val darkModeEnabled: Boolean = true
 )
 
 sealed interface BrowserEffect {
@@ -187,7 +188,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             lastExitIp = t.lastExitIp,
             isCheckingIp = t.isCheckingIp,
             activeCookiePreview = t.activeCookiePreview,
-            showStartupTelegramNotice = t.showStartupTelegramNotice
+            showStartupTelegramNotice = t.showStartupTelegramNotice,
+            darkModeEnabled = persisted.darkModeEnabled
         )
     }.stateIn(
         scope = viewModelScope,
@@ -416,7 +418,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = nativeStealthMode,
             targetUrl = targetUrl,
             desktopZoomPercent = desktopZoomPercent,
-            mobileZoomPercent = mobileZoomPercent
+            mobileZoomPercent = mobileZoomPercent,
+            darkModeEnabled = uiState.value.darkModeEnabled
         )
         WebViewPrivacyController.attachDocumentStartShield(
             webView = webView,
@@ -1083,6 +1086,19 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.setAutoRotateProxyOnDelete(enabled)
         }
+    }
+
+    fun toggleDarkMode() {
+        val next = !uiState.value.darkModeEnabled
+        webViewRef?.let { wv ->
+            WebViewPrivacyController.applyThemeMode(wv, next)
+        }
+        viewModelScope.launch {
+            repository.setDarkMode(next)
+        }
+        _effects.tryEmit(
+            BrowserEffect.ShowTopStatus(if (next) "Dark Mode ON" else "Light Mode ON")
+        )
     }
 
     fun clearProxyValidationError() {

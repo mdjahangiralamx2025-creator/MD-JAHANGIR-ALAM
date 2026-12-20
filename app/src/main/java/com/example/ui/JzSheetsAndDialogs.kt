@@ -52,6 +52,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -817,6 +819,23 @@ fun DeviceAndIdentitySheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) CyanPrimary else Color.Transparent)
+                                            .padding(3.dp)
+                                    ) {
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(SurfaceDock)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1303,4 +1322,127 @@ fun JoinTelegramNoticeDialog(
         }
     }
 }
+
+@Composable
+fun QuickSetBrowserDialog(
+    selectedBrowserId: String,
+    onSelectBrowser: (String) -> Unit,
+    onOpenAllDevices: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val browsers = remember { DeviceProfileCatalog.browsers }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = SurfaceDock,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, BorderSubtle),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_set_browser_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 8.dp, start = 8.dp, end = 8.dp)
+            ) {
+                Text(
+                    text = "Set Browser",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 390.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    browsers.forEach { brand ->
+                        val isSelected = selectedBrowserId == brand.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSelectBrowser(brand.id)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("quick_browser_${brand.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = {
+                                    onSelectBrowser(brand.id)
+                                    onDismiss()
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = Color(0xFF009688),
+                                    unselectedColor = TextSecondary
+                                )
+                            )
+                            Image(
+                                painter = painterResource(brand.logoRes),
+                                contentDescription = brand.name,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = brand.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenAllDevices()
+                        },
+                        modifier = Modifier.testTag("quick_browser_all_btn")
+                    ) {
+                        Text(
+                            text = "PHONES (${DeviceProfileCatalog.phones.size}) & SETTINGS",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanPrimary
+                        )
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("quick_browser_cancel_btn")
+                    ) {
+                        Text(
+                            text = "CANCEL",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF7C3AED)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 

@@ -75,7 +75,8 @@ object WebViewPrivacyController {
         nativeStealthMode: Boolean = false,
         targetUrl: String? = null,
         desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT,
-        mobileZoomPercent: Int = DEFAULT_MOBILE_ZOOM_PERCENT
+        mobileZoomPercent: Int = DEFAULT_MOBILE_ZOOM_PERCENT,
+        darkModeEnabled: Boolean = true
     ) {
         if (webView.layoutParams == null) {
             webView.layoutParams = ViewGroup.LayoutParams(
@@ -83,7 +84,7 @@ object WebViewPrivacyController {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        webView.setBackgroundColor(Color.rgb(17, 18, 20))
+        applyThemeMode(webView, darkModeEnabled)
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -148,6 +149,17 @@ object WebViewPrivacyController {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
+    }
+
+    fun applyThemeMode(webView: WebView, darkModeEnabled: Boolean) {
+        webView.setBackgroundColor(
+            if (darkModeEnabled) Color.rgb(11, 15, 23) else Color.rgb(255, 255, 255)
+        )
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, darkModeEnabled)
+            }
+        }
     }
 
     fun attachDocumentStartShield(
@@ -516,8 +528,7 @@ object WebViewPrivacyController {
     ): String {
         if (!shieldEnabled) return ""
         val isIosSafari = !desktopMode && (profile.platform.equals("iPhone", ignoreCase = true) ||
-            profile.platform.equals("iPad", ignoreCase = true) ||
-            profile.browserId == "safari")
+            profile.platform.equals("iPad", ignoreCase = true))
         val isDesktopMac = (desktopMode && profile.desktopUserAgent.contains("Macintosh", ignoreCase = true)) ||
             profile.platform.equals("MacIntel", ignoreCase = true)
 
@@ -557,7 +568,6 @@ object WebViewPrivacyController {
         val glRendererJs = JSONObject.quote(webglRenderer)
 
         val isFirefox = profile.browserId == "firefox" ||
-            profile.browserId == "tor" ||
             (profile.isCustom && (profile.mobileUserAgent.contains("Firefox/", ignoreCase = true) ||
                 profile.mobileUserAgent.contains("FxiOS/", ignoreCase = true)))
         val chMajorJs = JSONObject.quote(chromiumMajor)
@@ -574,16 +584,10 @@ object WebViewPrivacyController {
             val chPlatform = JSONObject.quote(if (desktopMode) "Windows" else "Android")
             val chMobile = if (desktopMode) "false" else "true"
             val brandName = when (profile.browserId) {
-                "opera", "opera_gx" -> "Opera"
+                "opera" -> "Opera"
                 "edge" -> "Microsoft Edge"
                 "brave" -> "Brave"
                 "vivaldi" -> "Vivaldi"
-                "samsung" -> "Samsung Internet"
-                "yandex" -> "Yandex"
-                "uc" -> "UC Browser"
-                "mi_browser" -> "Mi Browser"
-                "aloha" -> "Aloha Browser"
-                "ddg" -> "DuckDuckGo"
                 else -> "Google Chrome"
             }
             val brandJs = JSONObject.quote(brandName)
