@@ -129,8 +129,9 @@ class ExampleUnitTest {
     assertTrue(js2fa.contains("width=device-width, initial-scale=1.0"))
     assertFalse(js2fa.contains("initial-scale=0.35"))
 
-    val jsDesktop = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, igHome)
+    val jsDesktop = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, igHome, 58)
     assertTrue(jsDesktop.contains("width=1280"))
+    assertTrue(jsDesktop.contains("initial-scale=0.58"))
     assertFalse(jsDesktop.contains("initial-scale=0.35"))
   }
 }

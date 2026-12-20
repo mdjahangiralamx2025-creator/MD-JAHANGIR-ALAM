@@ -63,6 +63,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Cookie
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
@@ -86,8 +88,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -301,11 +301,13 @@ fun MainBrowserScreen(
                     canGoForward = uiState.canGoForward,
                     isCheckingIp = uiState.isCheckingIp,
                     shieldActive = uiState.fingerprintShield,
+                    zoomPercent = uiState.zoomPercent,
                     onBack = { viewModel.goBack() },
                     onForward = { viewModel.goForward() },
                     onHome = { viewModel.goHome() },
                     onZoomOut = { viewModel.zoomOut() },
                     onZoomIn = { viewModel.zoomIn() },
+                    onResetZoom = { viewModel.resetZoom() },
                     onCheckIp = { viewModel.checkCurrentExitIp() },
                     onOpenShield = { showDeviceSheet = true }
                 )
@@ -513,10 +515,12 @@ fun MainBrowserScreen(
                                                 return
                                             }
                                             if (WebViewPrivacyController.isAccountsCenterUrl(url)) {
+                                                val latest = viewModel.uiState.value
                                                 WebViewPrivacyController.syncViewportForUrl(
                                                     view,
                                                     url,
-                                                    viewModel.uiState.value.desktopMode
+                                                    latest.desktopMode,
+                                                    latest.desktopZoomPercent
                                                 )
                                             }
                                             viewModel.updateWebNavigationState(
@@ -560,7 +564,8 @@ fun MainBrowserScreen(
                                                 WebViewPrivacyController.syncViewportForUrl(
                                                     view,
                                                     finishedUrl,
-                                                    latest.desktopMode
+                                                    latest.desktopMode,
+                                                    latest.desktopZoomPercent
                                                 )
                                                 val lowerUrl = finishedUrl.lowercase()
                                                 if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
@@ -591,10 +596,12 @@ fun MainBrowserScreen(
                                                 return
                                             }
                                             val lowerUrl = url.orEmpty().lowercase()
+                                            val latest = viewModel.uiState.value
                                             WebViewPrivacyController.syncViewportForUrl(
                                                 view,
                                                 url,
-                                                viewModel.uiState.value.desktopMode
+                                                latest.desktopMode,
+                                                latest.desktopZoomPercent
                                             )
                                             if (lowerUrl.contains("accountscenter") || lowerUrl.contains("two_factor")) {
                                                 view.evaluateJavascript(
@@ -1818,11 +1825,13 @@ private fun BrowserBottomBar(
     canGoForward: Boolean,
     isCheckingIp: Boolean,
     shieldActive: Boolean,
+    zoomPercent: Int,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onHome: () -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
+    onResetZoom: () -> Unit,
     onCheckIp: () -> Unit,
     onOpenShield: () -> Unit
 ) {
@@ -1834,81 +1843,139 @@ private fun BrowserBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onBack,
                 enabled = canGoBack,
-                modifier = Modifier.testTag("nav_back")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("nav_back")
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
-                    tint = if (canGoBack) TextPrimary else TextMuted
+                    tint = if (canGoBack) TextPrimary else TextMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(
                 onClick = onForward,
                 enabled = canGoForward,
-                modifier = Modifier.testTag("nav_forward")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("nav_forward")
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = "Forward",
-                    tint = if (canGoForward) TextPrimary else TextMuted
+                    tint = if (canGoForward) TextPrimary else TextMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(
                 onClick = onHome,
-                modifier = Modifier.testTag("nav_home")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("nav_home")
             ) {
                 Icon(
                     Icons.Rounded.Home,
                     contentDescription = "Instagram Home",
-                    tint = CyanPrimary
+                    tint = CyanPrimary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            IconButton(
-                onClick = onZoomOut,
-                modifier = Modifier.testTag("nav_zoom_out")
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = SurfaceCard,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .height(34.dp)
+                    .testTag("zoom_pill_control")
             ) {
-                Icon(
-                    Icons.Rounded.ZoomOut,
-                    contentDescription = "Zoom out",
-                    tint = TextPrimary
-                )
-            }
-            IconButton(
-                onClick = onZoomIn,
-                modifier = Modifier.testTag("nav_zoom_in")
-            ) {
-                Icon(
-                    Icons.Rounded.ZoomIn,
-                    contentDescription = "Zoom in",
-                    tint = TextPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(width = 30.dp, height = 34.dp)
+                            .clickable(onClick = onZoomOut)
+                            .testTag("nav_zoom_out")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Remove,
+                            contentDescription = "Zoom out",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(34.dp)
+                            .clickable(onClick = onResetZoom)
+                            .padding(horizontal = 4.dp)
+                            .testTag("nav_zoom_reset")
+                    ) {
+                        Text(
+                            text = "$zoomPercent%",
+                            color = CyanPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(width = 30.dp, height = 34.dp)
+                            .clickable(onClick = onZoomIn)
+                            .testTag("nav_zoom_in")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "Zoom in",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
             IconButton(
                 onClick = onCheckIp,
                 enabled = !isCheckingIp,
-                modifier = Modifier.testTag("nav_check_ip")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("nav_check_ip")
             ) {
                 Icon(
                     Icons.Rounded.Public,
                     contentDescription = "Check current IP",
-                    tint = if (isCheckingIp) AmberWarn else TextPrimary
+                    tint = if (isCheckingIp) AmberWarn else TextPrimary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             IconButton(
                 onClick = onOpenShield,
-                modifier = Modifier.testTag("nav_shield")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("nav_shield")
             ) {
                 Icon(
                     Icons.Rounded.Shield,
                     contentDescription = "Browser & Privacy Shield",
-                    tint = if (shieldActive) EmeraldLive else TextMuted
+                    tint = if (shieldActive) EmeraldLive else TextMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

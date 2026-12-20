@@ -23,6 +23,7 @@ data class PersistedSettings(
     val activeProxyId: String? = null,
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
+    val desktopZoomPercent: Int = 58,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
@@ -44,6 +45,7 @@ class JzRepository(private val context: Context) {
         val ACTIVE_PROXY_ID = stringPreferencesKey("active_proxy_id")
         val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
         val DESKTOP_MODE = booleanPreferencesKey("desktop_mode")
+        val DESKTOP_ZOOM_PERCENT = intPreferencesKey("desktop_zoom_percent")
         val FINGERPRINT_SHIELD = booleanPreferencesKey("fingerprint_shield")
         val AUTO_MAC_ON_DELETE = booleanPreferencesKey("auto_mac_on_delete")
         val AUTO_MAC_10S = booleanPreferencesKey("auto_mac_10s")
@@ -64,6 +66,7 @@ class JzRepository(private val context: Context) {
             activeProxyId = prefs[Keys.ACTIVE_PROXY_ID],
             proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
+            desktopZoomPercent = (prefs[Keys.DESKTOP_ZOOM_PERCENT] ?: 58).coerceIn(30, 150),
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
@@ -98,6 +101,10 @@ class JzRepository(private val context: Context) {
 
     suspend fun setDesktopMode(enabled: Boolean) {
         context.jzDataStore.edit { it[Keys.DESKTOP_MODE] = enabled }
+    }
+
+    suspend fun setDesktopZoomPercent(percent: Int) {
+        context.jzDataStore.edit { it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150) }
     }
 
     suspend fun setFingerprintShield(enabled: Boolean) {

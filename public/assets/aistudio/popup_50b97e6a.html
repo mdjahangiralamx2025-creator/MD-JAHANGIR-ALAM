@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JZ RECAPTCHA</title>
+<style>
+  @property --angle {
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
+  }
+
+  :root {
+    --bg: #05080f;
+    --panel: #0b1220;
+    --line: rgba(255, 255, 255, 0.07);
+    --text: #f3f6fb;
+    --muted: #8793aa;
+    --gold: #ffd700;
+    --blue: #00bfff;
+    --green: #00ff66;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body { width: 340px; background: var(--bg); }
+
+  body {
+    padding: 10px;
+    font-family: 'Poppins', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ================= Card with travelling light border ================= */
+  .card-frame {
+    position: relative;
+    padding: 1.5px;
+    border-radius: 24px;
+    background: conic-gradient(from var(--angle),
+      transparent 0deg, transparent 200deg,
+      var(--gold) 250deg, var(--blue) 300deg, var(--green) 340deg,
+      transparent 360deg);
+    animation: orbit 5s linear infinite, enter 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    box-shadow: 0 0 40px rgba(0, 191, 255, 0.12), 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+
+  .card {
+    position: relative;
+    overflow: hidden;
+    padding: 22px 18px 14px;
+    border-radius: 23px;
+    text-align: center;
+    background:
+      radial-gradient(90% 55% at 50% 0%, rgba(0, 191, 255, 0.10), transparent 70%),
+      linear-gradient(165deg, #0f172a, var(--panel) 60%, #070c16);
+  }
+
+  /* drifting ambient light orbs */
+  .orb {
+    position: absolute;
+    width: 170px;
+    height: 170px;
+    border-radius: 50%;
+    filter: blur(46px);
+    opacity: 0.35;
+    pointer-events: none;
+  }
+  .orb.o1 { background: var(--gold);  top: -70px; left: -60px;  animation: drift1 9s ease-in-out infinite; }
+  .orb.o2 { background: var(--blue);  bottom: -80px; right: -60px; animation: drift2 11s ease-in-out infinite; }
+  .orb.o3 { background: var(--green); width: 110px; height: 110px; top: 40%; left: 55%; opacity: 0.16; animation: drift3 13s ease-in-out infinite; }
+
+  .content { position: relative; z-index: 1; }
+
+  /* ================= Logo (original shape kept) ================= */
+  .logo-stage {
+    position: relative;
+    width: 76px;
+    height: 76px;
+    margin: 0 auto 16px;
+    animation: pop 0.7s 0.15s cubic-bezier(0.2, 1.2, 0.3, 1) both;
+  }
+
+  .logo-glow {
+    position: absolute;
+    inset: -10px;
+    border-radius: 28px;
+    background: linear-gradient(135deg, #00ff99, #b7ed28);
+    filter: blur(22px);
+    opacity: 0.45;
+    animation: glow 2.8s ease-in-out infinite;
+  }
+
+  .logo-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 3px;
+    border-radius: 18px;
+    overflow: hidden;
+    background: linear-gradient(135deg, #00ff99, #b7ed28);
+    box-shadow: 0 0 24px rgba(0, 255, 153, 0.4);
+    animation: float 4.5s ease-in-out infinite;
+  }
+
+  .logo {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    border-radius: 15px;
+  }
+
+  /* shine sweeping across the logo */
+  .logo-wrap::after {
+    content: "";
+    position: absolute;
+    top: -20%; bottom: -20%;
+    left: -70%;
+    width: 40%;
+    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    transform: skewX(-20deg);
+    animation: shine 3.6s ease-in-out infinite;
+  }
+
+  /* ================= Title ================= */
+  .title {
+    font-size: 25px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    line-height: 1.1;
+    margin-bottom: 12px;
+    animation: rise 0.6s 0.3s ease both;
+  }
+
+  .ja {
+    color: var(--gold);
+    animation: glowGold 2.6s ease-in-out infinite;
+  }
+
+  .captcha {
+    color: var(--blue);
+    animation: glowBlue 2.6s ease-in-out infinite 0.4s;
+  }
+
+  /* ================= Status ================= */
+  .status {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+    padding: 6px 15px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    color: var(--green);
+    background: rgba(0, 255, 102, 0.08);
+    border: 1px solid rgba(0, 255, 102, 0.28);
+    animation: rise 0.6s 0.42s ease both, statusGlow 2.4s ease-in-out infinite;
+  }
+
+  .status::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0;
+    left: -60%;
+    width: 40%;
+    background: linear-gradient(100deg, transparent, rgba(0, 255, 102, 0.25), transparent);
+    transform: skewX(-20deg);
+    animation: shine 3s ease-in-out infinite 1s;
+  }
+
+  .dot {
+    position: relative;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green);
+  }
+
+  .dot::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 1px solid var(--green);
+    animation: radar 1.6s ease-out infinite;
+  }
+
+  /* ================= Button ================= */
+  .btn {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    color: #fff;
+    text-decoration: none;
+    background: linear-gradient(135deg, #1d9bf0, #0a74c9);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    transition: transform 0.2s ease;
+    animation: rise 0.6s 0.55s ease both, btnGlow 2.8s ease-in-out infinite;
+  }
+
+  .btn svg { width: 20px; height: 20px; flex: none; }
+
+  .btn::after {
+    content: "";
+    position: absolute;
+    top: 0; left: -80%;
+    width: 45%;
+    height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+    transform: skewX(-20deg);
+    animation: shine 3.2s ease-in-out infinite 0.6s;
+  }
+
+  .btn:hover { transform: translateY(-2px); }
+  .btn:active { transform: scale(0.98); }
+
+  .btn:focus-visible,
+  .email:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+
+  /* ================= Footer ================= */
+  .footer {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    animation: rise 0.6s 0.7s ease both;
+  }
+
+  .email {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #aebbd2;
+    text-decoration: none;
+    word-break: break-all;
+    background: rgba(0, 191, 255, 0.06);
+    border: 1px solid rgba(0, 191, 255, 0.25);
+    transition: color 0.2s ease;
+    animation: emailGlow 3s ease-in-out infinite;
+  }
+
+  .email svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--blue);
+    filter: drop-shadow(0 0 4px rgba(0, 191, 255, 0.8));
+    animation: iconPulse 3s ease-in-out infinite;
+  }
+
+  .email::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0;
+    left: -60%;
+    width: 40%;
+    background: linear-gradient(100deg, transparent, rgba(0, 191, 255, 0.3), transparent);
+    transform: skewX(-20deg);
+    animation: shine 3.4s ease-in-out infinite 1.4s;
+  }
+
+  .email:hover { color: #fff; }
+
+  .copyright-text {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.9px;
+    background: linear-gradient(90deg, #5b667d 0%, #5b667d 35%, var(--gold) 50%, var(--blue) 60%, #5b667d 75%, #5b667d 100%);
+    background-size: 250% 100%;
+    -webkit-background-clip: text;
+            background-clip: text;
+    -webkit-text-fill-color: transparent;
+            color: transparent;
+    animation: textShimmer 4s linear infinite;
+  }
+
+  /* ================= Keyframes ================= */
+  @keyframes orbit { to { --angle: 360deg; } }
+  @keyframes enter {
+    from { opacity: 0; transform: translateY(14px) scale(0.97); }
+    to   { opacity: 1; transform: none; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: none; }
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.6); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+  @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+  @keyframes glow  { 0%, 100% { opacity: 0.3; transform: scale(0.96); } 50% { opacity: 0.6; transform: scale(1.06); } }
+  @keyframes shine {
+    0%, 55% { left: -70%; }
+    100%    { left: 140%; }
+  }
+  @keyframes radar {
+    0%   { transform: scale(0.85); opacity: 0.8; }
+    100% { transform: scale(1.5); opacity: 0; }
+  }
+  @keyframes glowGold {
+    0%, 100% { text-shadow: 0 0 8px rgba(255, 215, 0, 0.35); }
+    50%      { text-shadow: 0 0 20px rgba(255, 215, 0, 0.85), 0 0 36px rgba(255, 215, 0, 0.35); }
+  }
+  @keyframes glowBlue {
+    0%, 100% { text-shadow: 0 0 8px rgba(0, 191, 255, 0.35); }
+    50%      { text-shadow: 0 0 20px rgba(0, 191, 255, 0.85), 0 0 36px rgba(0, 191, 255, 0.35); }
+  }
+  @keyframes statusGlow {
+    0%, 100% { box-shadow: 0 0 0 rgba(0, 255, 102, 0); }
+    50%      { box-shadow: 0 0 18px rgba(0, 255, 102, 0.3); }
+  }
+  @keyframes btnGlow {
+    0%, 100% { box-shadow: 0 8px 20px rgba(10, 116, 201, 0.3); }
+    50%      { box-shadow: 0 8px 30px rgba(29, 155, 240, 0.65); }
+  }
+  @keyframes emailGlow {
+    0%, 100% { box-shadow: 0 0 0 rgba(0, 191, 255, 0); border-color: rgba(0, 191, 255, 0.25); }
+    50%      { box-shadow: 0 0 16px rgba(0, 191, 255, 0.35); border-color: rgba(0, 191, 255, 0.55); }
+  }
+  @keyframes iconPulse {
+    0%, 100% { filter: drop-shadow(0 0 2px rgba(0, 191, 255, 0.5)); }
+    50%      { filter: drop-shadow(0 0 7px rgba(0, 191, 255, 1)); }
+  }
+  @keyframes textShimmer {
+    0%   { background-position: 125% 0; }
+    100% { background-position: -125% 0; }
+  }
+  @keyframes drift1 { 0%, 100% { transform: translate(0, 0); }    50% { transform: translate(60px, 40px); } }
+  @keyframes drift2 { 0%, 100% { transform: translate(0, 0); }    50% { transform: translate(-60px, -40px); } }
+  @keyframes drift3 { 0%, 100% { transform: translate(0, 0); }    50% { transform: translate(-70px, 30px); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001s !important;
+      animation-iteration-count: 1 !important;
+      transition: none !important;
+    }
+  }
+</style>
+</head>
+
+<body>
+  <div class="card-frame">
+    <main class="card">
+      <div class="orb o1"></div>
+      <div class="orb o2"></div>
+      <div class="orb o3"></div>
+
+      <div class="content">
+        <div class="logo-stage">
+          <div class="logo-glow"></div>
+          <div class="logo-wrap">
+            <img src="icons/icon128.png" class="logo" alt="JZ RECAPTCHA">
+          </div>
+        </div>
+
+        <h1 class="title"><span class="ja">JZ</span> <span class="captcha">RECAPTCHA</span></h1>
+
+        <div class="status" role="status">
+          <span class="dot"></span>
+          <span>ACTIVATED</span>
+        </div>
+
+        <a class="btn" href="https://t.me/JACAPTCHA" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="12" fill="#fff"/>
+            <path fill="#0a74c9" d="M5.4 11.8l11.2-4.3c.5-.2 1 .1.8.9l-1.9 9c-.1.6-.5.8-1 .5l-2.9-2.1-1.4 1.4c-.2.2-.3.3-.6.3l.2-3 5.4-4.9c.2-.2 0-.3-.4-.1L8.1 13.4l-2.9-.9c-.6-.2-.6-.6.1-.9z"/>
+          </svg>
+          Contact on Telegram
+        </a>
+
+        <div class="footer">
+          <a class="email" href="mailto:jacaptchaofficial@gmail.com">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="3"/>
+              <path d="M3.5 7l8.5 6 8.5-6"/>
+            </svg>
+            jacaptchaofficial@gmail.com
+          </a>
+          <div class="copyright-text">© 2026 JZ RECAPTCHA</div>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

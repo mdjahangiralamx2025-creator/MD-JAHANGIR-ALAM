@@ -23,6 +23,7 @@ import com.example.model.DeviceProfileCatalog
 import com.example.model.ParsedCookieSet
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
+import java.util.Locale
 import java.util.WeakHashMap
 
 data class CookieSnapshot(
@@ -34,6 +35,11 @@ data class CookieSnapshot(
 )
 
 object WebViewPrivacyController {
+
+    const val DEFAULT_DESKTOP_ZOOM_PERCENT = 58
+    const val DEFAULT_MOBILE_ZOOM_PERCENT = 100
+    const val MIN_ZOOM_PERCENT = 30
+    const val MAX_ZOOM_PERCENT = 150
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val scriptHandlers = WeakHashMap<WebView, ScriptHandler>()
@@ -67,7 +73,8 @@ object WebViewPrivacyController {
         desktopMode: Boolean,
         softwareRenderMode: Boolean,
         nativeStealthMode: Boolean = true,
-        targetUrl: String? = null
+        targetUrl: String? = null,
+        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT
     ) {
         if (webView.layoutParams == null) {
             webView.layoutParams = ViewGroup.LayoutParams(
@@ -103,7 +110,8 @@ object WebViewPrivacyController {
         }
 
         val isAccountsCenter = isAccountsCenterUrl(targetUrl ?: webView.url)
-        val shouldOverview = desktopMode && !isAccountsCenter
+        val useDesktopScale = desktopMode && !isAccountsCenter
+        val clampedDesktopZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -111,7 +119,8 @@ object WebViewPrivacyController {
         settings.databaseEnabled = true
         settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
-        settings.loadWithOverviewMode = shouldOverview
+        // Disable overview mode when explicit initial scale is applied to avoid double-shrinking
+        settings.loadWithOverviewMode = false
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
@@ -131,9 +140,7 @@ object WebViewPrivacyController {
             }
         }
 
-        if (shouldOverview || isAccountsCenter) {
-            webView.setInitialScale(0)
-        }
+        webView.setInitialScale(if (useDesktopScale) clampedDesktopZoom else 0)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -740,26 +747,34 @@ object WebViewPrivacyController {
             lower.contains("accountscenter.facebook.com")
     }
 
-    fun syncViewportForUrl(webView: WebView, url: String?, desktopMode: Boolean) {
+    fun syncViewportForUrl(
+        webView: WebView,
+        url: String?,
+        desktopMode: Boolean,
+        desktopZoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT
+    ) {
         val isAccountsCenter = isAccountsCenterUrl(url)
-        val shouldOverview = desktopMode && !isAccountsCenter
-        val changed = webView.settings.loadWithOverviewMode != shouldOverview
-        webView.settings.loadWithOverviewMode = shouldOverview
-        if (changed) {
-            webView.setInitialScale(0)
-        }
-        if (shouldOverview || isAccountsCenter) {
-            webView.evaluateJavascript(buildViewportZoomJs(desktopMode, url), null)
+        val useDesktopScale = desktopMode && !isAccountsCenter
+        val clampedZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
+        webView.settings.loadWithOverviewMode = false
+        webView.setInitialScale(if (useDesktopScale) clampedZoom else 0)
+        if (useDesktopScale || isAccountsCenter) {
+            webView.evaluateJavascript(buildViewportZoomJs(desktopMode, url, clampedZoom), null)
         }
     }
 
-    fun buildViewportZoomJs(desktopMode: Boolean, url: String? = null): String {
+    fun buildViewportZoomJs(
+        desktopMode: Boolean,
+        url: String? = null,
+        zoomPercent: Int = DEFAULT_DESKTOP_ZOOM_PERCENT
+    ): String {
         val useMobileResponsive = !desktopMode || isAccountsCenterUrl(url)
+        val clampedZoom = zoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
+        val scaleStr = String.format(Locale.US, "%.2f", clampedZoom / 100.0)
         val content = if (useMobileResponsive) {
             "width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes"
         } else {
-            // Avoid forcing initial-scale=0.35 on top of loadWithOverviewMode (prevents microscopic 10% double-shrink)
-            "width=1280, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
+            "width=1280, initial-scale=$scaleStr, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes"
         }
         val resetScroll = if (useMobileResponsive) "try{window.scrollTo(0,0);}catch(e){}" else ""
         return """
