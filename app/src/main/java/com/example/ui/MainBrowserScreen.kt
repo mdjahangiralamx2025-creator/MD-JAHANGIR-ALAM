@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
@@ -344,7 +345,7 @@ fun MainBrowserScreen(
                             viewModel.navigateToInput(url)
                         },
                         onOpenProxySheet = { showProxySheet = true },
-                        onOpenQuickBrowser = { showQuickBrowserDialog = true },
+                        onOpenQuickBrowser = { showDeviceSheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
                         onToggleDarkMode = viewModel::toggleDarkMode,
                         onOpenTelegram = { viewModel.openTelegramChannel(context) },
@@ -1282,12 +1283,14 @@ private fun TopBrowserDock(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.app_name),
+                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelLarge,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = CyanPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        overflow = TextOverflow.Clip
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1314,7 +1317,7 @@ private fun TopBrowserDock(
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
                             uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"
-                            else -> uiState.selectedDevice.name
+                            else -> activePhoneSpec.shortName
                         }
                         Surface(
                             color = engineColor.copy(alpha = 0.16f),
@@ -1332,7 +1335,7 @@ private fun TopBrowserDock(
                             )
                         }
                         Text(
-                            text = "${BuildConfig.VERSION_NAME} • $modeLabel",
+                            text = modeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.5.sp,
                             color = TextSecondary,
@@ -1352,74 +1355,23 @@ private fun TopBrowserDock(
                         .testTag("header_telegram_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_logo_telegram),
-                            contentDescription = "Telegram",
+                            contentDescription = "Join Telegram",
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Telegram",
+                            text = "Join Telegram",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             softWrap = false
-                        )
-                    }
-                }
-
-                // Active Proxy / Live VPN IP Pill
-                Surface(
-                    color = if (uiState.proxyEnabled) EmeraldLive else SurfaceCard,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(
-                        1.dp,
-                        when {
-                            uiState.proxyEnabled -> Color.White.copy(alpha = 0.35f)
-                            uiState.lastExitIp.isNotBlank() -> CyanPrimary.copy(alpha = 0.65f)
-                            else -> BtnProxyOff.copy(alpha = 0.6f)
-                        }
-                    ),
-                    modifier = Modifier
-                        .clickable(onClick = onOpenProxySheet)
-                        .testTag("header_proxy_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        uiState.proxyEnabled -> Color.White
-                                        uiState.lastExitIp.isNotBlank() -> CyanPrimary
-                                        else -> BtnProxyOff
-                                    }
-                                )
-                        )
-                        Text(
-                            text = when {
-                                uiState.isCheckingIp -> "..."
-                                uiState.proxyEnabled && uiState.lastExitIp.isNotBlank() -> uiState.lastExitIp
-                                uiState.proxyEnabled && uiState.activeProxy != null -> uiState.activeProxy.host
-                                uiState.lastExitIp.isNotBlank() -> uiState.lastExitIp
-                                else -> "Proxy"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (uiState.proxyEnabled) Color.White else TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1725,12 +1677,11 @@ private fun TopBrowserDock(
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(
-                            label = "Browser",
-                            icon = Icons.Rounded.Devices,
-                            drawableLogoRes = activeBrowserBrand.logoRes,
+                            label = "Settings",
+                            icon = Icons.Rounded.Settings,
                             bgColor = BtnCustomDevice,
                             tag = "btn_custom_device",
-                            onClick = onOpenQuickBrowser,
+                            onClick = onOpenDeviceSheet,
                             modifier = Modifier.weight(1f)
                         )
                         GridActionPill(

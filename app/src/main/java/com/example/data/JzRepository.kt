@@ -23,7 +23,7 @@ data class PersistedSettings(
     val activeProxyId: String? = null,
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
-    val desktopZoomPercent: Int = 50,
+    val desktopZoomPercent: Int = 100,
     val mobileZoomPercent: Int = 100,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
@@ -62,16 +62,24 @@ class JzRepository(private val context: Context) {
         val AUTO_ROTATE_PROXY_ON_DELETE = booleanPreferencesKey("auto_rotate_proxy_on_delete")
         val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
         val GECKO_DEFAULT_V1_MIGRATED = booleanPreferencesKey("gecko_default_v1_migrated")
+        val ZOOM_DEFAULT_100_MIGRATED = booleanPreferencesKey("zoom_default_100_migrated")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
+        val rawDesktopZoom = prefs[Keys.DESKTOP_ZOOM_PERCENT]
+        val zoomMigrated = prefs[Keys.ZOOM_DEFAULT_100_MIGRATED] == true
+        val effectiveDesktopZoom = when {
+            rawDesktopZoom == null -> 100
+            !zoomMigrated && rawDesktopZoom == 50 -> 100
+            else -> rawDesktopZoom.coerceIn(30, 150)
+        }
         PersistedSettings(
             homeUrl = prefs[Keys.HOME_URL] ?: "https://www.instagram.com/",
             proxies = decodeProxies(prefs[Keys.PROXIES_JSON]),
             activeProxyId = prefs[Keys.ACTIVE_PROXY_ID],
             proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
             desktopMode = prefs[Keys.DESKTOP_MODE] ?: false,
-            desktopZoomPercent = (prefs[Keys.DESKTOP_ZOOM_PERCENT] ?: 50).coerceIn(30, 150),
+            desktopZoomPercent = effectiveDesktopZoom,
             mobileZoomPercent = (prefs[Keys.MOBILE_ZOOM_PERCENT] ?: 100).coerceIn(50, 150),
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
@@ -117,7 +125,10 @@ class JzRepository(private val context: Context) {
     }
 
     suspend fun setDesktopZoomPercent(percent: Int) {
-        context.jzDataStore.edit { it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150) }
+        context.jzDataStore.edit {
+            it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150)
+            it[Keys.ZOOM_DEFAULT_100_MIGRATED] = true
+        }
     }
 
     suspend fun setMobileZoomPercent(percent: Int) {

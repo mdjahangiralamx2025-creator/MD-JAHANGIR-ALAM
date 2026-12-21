@@ -583,7 +583,7 @@ fun DeviceAndIdentitySheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Browser & Phones • ${BuildConfig.VERSION_NAME}",
+                        "Settings • v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
@@ -773,80 +773,7 @@ fun DeviceAndIdentitySheet(
                 }
             }
 
-            // Real Web Browsers (all with real logos)
-            Text("Select Browser (${DeviceProfileCatalog.browsers.size} Browsers)", style = MaterialTheme.typography.titleSmall)
-            val browserRows = remember { DeviceProfileCatalog.browsers.chunked(2) }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                browserRows.forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        rowItems.forEach { browser ->
-                            val selected = uiState.selectedBrowserId == browser.id
-                            Surface(
-                                color = if (selected) SurfaceElevated else SurfaceCard,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) CyanPrimary else BorderSubtle
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clickable { onSelectBrowser(browser.id, null) }
-                                    .testTag("browser_btn_${browser.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(browser.logoRes),
-                                        contentDescription = browser.name,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Text(
-                                        text = browser.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) CyanPrimary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(if (selected) CyanPrimary else Color.Transparent)
-                                            .padding(3.dp)
-                                    ) {
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(SurfaceDock)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (rowItems.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            // 20 Real Phone Models with Brand Logos + Model/OS Details + Random Phone Button
+            // 10 Real Flagship Phone Models with Brand Logos + Model/OS Details + Random Phone Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -997,6 +924,59 @@ fun DeviceAndIdentitySheet(
                     Text("Apply")
                 }
             }
+            HorizontalDivider(color = BorderSubtle)
+
+            // Built-in Browser Engine info placed at bottom of Settings
+            Text("Browser Engine", style = MaterialTheme.typography.titleSmall)
+            Surface(
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, Color(0xFFFF7139).copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("browser_engine_card_firefox")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(activeBrowser.logoRes),
+                        contentDescription = activeBrowser.name,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeBrowser.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Real Mozilla Firefox Engine",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Surface(
+                        color = Color(0xFFFF7139).copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(0.8.dp, Color(0xFFFF7139).copy(alpha = 0.75f))
+                    ) {
+                        Text(
+                            text = com.example.engine.GeckoEngineController.ENGINE_LABEL,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF7139),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(14.dp))
         }
     }
@@ -1061,29 +1041,67 @@ fun CookiesLoginModal(
                 }
             }
 
+            val normalizedHost = currentSiteLabel.trim().lowercase()
+            val showCurrentSiteChip = normalizedHost.isNotBlank() &&
+                !normalizedHost.contains("instagram") &&
+                !normalizedHost.contains("facebook") &&
+                !normalizedHost.contains("fb.com")
+            val availableTargets = remember(showCurrentSiteChip) {
+                if (showCurrentSiteChip) {
+                    listOf(
+                        CookieSiteTarget.AUTO,
+                        CookieSiteTarget.INSTAGRAM,
+                        CookieSiteTarget.FACEBOOK,
+                        CookieSiteTarget.CURRENT_SITE
+                    )
+                } else {
+                    listOf(
+                        CookieSiteTarget.AUTO,
+                        CookieSiteTarget.INSTAGRAM,
+                        CookieSiteTarget.FACEBOOK
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                CookieSiteTarget.entries.forEach { target ->
-                    val label = if (target == CookieSiteTarget.CURRENT_SITE && currentSiteLabel.isNotBlank()) {
-                        currentSiteLabel.take(12)
+                availableTargets.forEach { target ->
+                    val isSelected = selectedTarget == target
+                    val label = if (target == CookieSiteTarget.CURRENT_SITE) {
+                        currentSiteLabel.removePrefix("www.").take(12)
                     } else {
                         target.label
                     }
-                    FilterChip(
-                        selected = selectedTarget == target,
-                        onClick = { selectedTarget = target },
-                        label = {
+                    Surface(
+                        color = if (isSelected) CyanPrimary.copy(alpha = 0.2f) else SurfaceCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.4.dp else 1.dp,
+                            color = if (isSelected) CyanPrimary else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(if (target == CookieSiteTarget.AUTO) 0.78f else 1.11f)
+                            .heightIn(min = 48.dp)
+                            .clickable { selectedTarget = target }
+                            .testTag("cookie_target_${target.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
                             Text(
                                 text = label,
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) CyanPrimary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+                        }
+                    }
                 }
             }
 

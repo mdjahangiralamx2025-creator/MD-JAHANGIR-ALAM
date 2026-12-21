@@ -4,18 +4,23 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Official Mozilla WebExtension messaging bridge for reading (including HttpOnly)
- * and importing cookies directly inside the real Firefox GeckoView 150 cookie jar.
+ * Official Mozilla WebExtension messaging bridge for reading (including HttpOnly & partitioned
+ * Firefox dFPI cookies), importing cookies, extracting FB UID, and extracting/copying 2FA keys
+ * directly inside the real Firefox GeckoView 150 runtime.
  */
 object GeckoCookieBridge {
+    private const val TAG = "GeckoCookieBridge"
     private const val EXTENSION_URI = "resource://android/assets/extensions/jz_cookies/"
     private const val EXTENSION_ID = "jz-cookies@jzpro.local"
     private const val NATIVE_APP_NAME = "jz_cookies"
@@ -26,27 +31,49 @@ object GeckoCookieBridge {
     private val readyWaiters = mutableListOf<(WebExtension.Port?) -> Unit>()
 
     @Volatile
-    private var installed = false
+    private var installedExt: WebExtension? = null
     @Volatile
     private var installing = false
     @Volatile
     private var activePort: WebExtension.Port? = null
+    @Volatile
+    private var onBridgeCopyListener: ((String) -> Unit)? = null
 
-    private val portDelegate = object : WebExtension.PortDelegate {
-        override fun onPortMessage(message: Any, port: WebExtension.Port) {
-            val json = when (message) {
-                is JSONObject -> message
-                is String -> runCatching { JSONObject(message) }.getOrNull()
-                else -> null
-            } ?: return
-            val id = json.optInt("id", -1)
+    fun setCopyBridgeListener(listener: ((String) -> Unit)?) {
+        onBridgeCopyListener = listener
+    }
+
+    private fun handleIncomingPayload(message: Any?) {
+        val json = when (message) {
+            is JSONObject -> message
+            is String -> runCatching { JSONObject(message) }.getOrNull()
+            else -> null
+        } ?: return
+
+        if (json.optString("type") == "jz_copied_2fa") {
+            val copied = json.optString("text").trim()
+            if (copied.isNotEmpty()) {
+                mainHandler.post { onBridgeCopyListener?.invoke(copied) }
+            }
+            return
+        }
+
+        val id = json.optInt("id", -1)
+        if (id > 0) {
             val cb = pending.remove(id)
             if (cb != null) {
                 mainHandler.post { cb(json) }
             }
         }
+    }
+
+    private val portDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            handleIncomingPayload(message)
+        }
 
         override fun onDisconnect(port: WebExtension.Port) {
+            Log.w(TAG, "WebExtension port disconnected")
             if (activePort === port) {
                 activePort = null
             }
@@ -54,7 +81,17 @@ object GeckoCookieBridge {
     }
 
     private val messageDelegate = object : WebExtension.MessageDelegate {
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender
+        ): GeckoResult<Any>? {
+            handleIncomingPayload(message)
+            return GeckoResult.fromValue(JSONObject().put("ok", true))
+        }
+
         override fun onConnect(port: WebExtension.Port) {
+            Log.i(TAG, "WebExtension port connected: $NATIVE_APP_NAME")
             activePort = port
             port.setDelegate(portDelegate)
             val waiters = synchronized(readyWaiters) {
@@ -64,8 +101,25 @@ object GeckoCookieBridge {
         }
     }
 
+    fun attachToSession(session: GeckoSession?) {
+        val ext = installedExt ?: return
+        if (session == null || !session.isOpen) return
+        runCatching {
+            session.webExtensionController.setMessageDelegate(ext, messageDelegate, NATIVE_APP_NAME)
+        }.onFailure {
+            Log.w(TAG, "attachToSession setMessageDelegate failed: ${it.message}")
+        }
+    }
+
     fun ensureInstalled(runtime: GeckoRuntime) {
-        if (installed || installing) return
+        val existing = installedExt
+        if (existing != null) {
+            runCatching {
+                existing.setMessageDelegate(messageDelegate, NATIVE_APP_NAME)
+            }
+            return
+        }
+        if (installing) return
         installing = true
         runCatching {
             runtime.webExtensionController
@@ -74,23 +128,28 @@ object GeckoCookieBridge {
                     { ext ->
                         installing = false
                         if (ext != null) {
-                            installed = true
+                            installedExt = ext
                             ext.setMessageDelegate(messageDelegate, NATIVE_APP_NAME)
+                            Log.i(TAG, "Built-in extension installed: $EXTENSION_ID")
+                        } else {
+                            Log.e(TAG, "ensureBuiltIn returned null for $EXTENSION_ID")
                         }
                     },
-                    {
+                    { err ->
                         installing = false
+                        Log.e(TAG, "ensureBuiltIn failed: ${err?.message}", err)
                     }
                 )
-        }.onFailure {
+        }.onFailure { err ->
             installing = false
+            Log.e(TAG, "ensureBuiltIn threw: ${err.message}", err)
         }
     }
 
     private fun withPort(
         context: Context,
         darkModeEnabled: Boolean,
-        timeoutMs: Long = 2600L,
+        timeoutMs: Long = 4500L,
         onReady: (WebExtension.Port?) -> Unit
     ) {
         val current = activePort
@@ -129,10 +188,12 @@ object GeckoCookieBridge {
         context: Context,
         darkModeEnabled: Boolean,
         payload: JSONObject,
+        timeoutMs: Long = 4500L,
         onResponse: (JSONObject?) -> Unit
     ) {
-        withPort(context, darkModeEnabled) { port ->
+        withPort(context, darkModeEnabled, timeoutMs) { port ->
             if (port == null) {
+                Log.w(TAG, "sendCommand aborted: activePort is null for action=${payload.optString("action")}")
                 mainHandler.post { onResponse(null) }
                 return@withPort
             }
@@ -141,16 +202,19 @@ object GeckoCookieBridge {
             pending[id] = onResponse
             runCatching {
                 port.postMessage(payload)
-            }.onFailure {
+            }.onFailure { err ->
+                Log.e(TAG, "port.postMessage failed: ${err.message}", err)
                 pending.remove(id)
+                if (activePort === port) activePort = null
                 mainHandler.post { onResponse(null) }
             }
             mainHandler.postDelayed({
                 val cb = pending.remove(id)
                 if (cb != null) {
+                    Log.w(TAG, "sendCommand timed out for action=${payload.optString("action")}")
                     cb(null)
                 }
-            }, 3000L)
+            }, 4500L)
         }
     }
 
@@ -170,6 +234,7 @@ object GeckoCookieBridge {
             isFacebook -> {
                 urls.put("https://www.facebook.com/")
                 urls.put("https://m.facebook.com/")
+                urls.put("https://web.facebook.com/")
                 urls.put("https://accountscenter.facebook.com/")
                 domains.put("facebook.com")
             }
@@ -220,7 +285,6 @@ object GeckoCookieBridge {
             var sessionId = ""
             var xs = ""
             var uid = ""
-            var csrf = ""
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val name = obj.optString("name").trim()
@@ -231,7 +295,6 @@ object GeckoCookieBridge {
                         "sessionid" -> sessionId = value
                         "xs" -> xs = value
                         "ds_user_id", "c_user", "i_user" -> if (uid.isBlank() || name == "c_user") uid = value
-                        "csrftoken" -> csrf = value
                     }
                 }
             }
@@ -265,6 +328,7 @@ object GeckoCookieBridge {
                 JSONArray().apply {
                     put("https://www.facebook.com/")
                     put("https://m.facebook.com/")
+                    put("https://web.facebook.com/")
                     put("https://accountscenter.facebook.com/")
                     if (currentUrl.contains("facebook.com", ignoreCase = true) ||
                         currentUrl.contains("fb.com", ignoreCase = true)
@@ -292,7 +356,29 @@ object GeckoCookieBridge {
                     }
                 }
             }
-            onResult(found)
+            if (found.isNotBlank()) {
+                onResult(found)
+            } else {
+                // Fallback to page JS / HTML extraction
+                sendCommand(
+                    context,
+                    darkModeEnabled,
+                    JSONObject().put("action", "extractFbUid")
+                ) { pageResp ->
+                    onResult(pageResp?.optString("uid").orEmpty().trim())
+                }
+            }
+        }
+    }
+
+    fun extractTwoFactorKey(
+        context: Context,
+        darkModeEnabled: Boolean,
+        onResult: (String) -> Unit
+    ) {
+        val req = JSONObject().put("action", "extract2FA")
+        sendCommand(context, darkModeEnabled, req) { resp ->
+            onResult(resp?.optString("key").orEmpty().trim())
         }
     }
 

@@ -216,6 +216,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastSilentIpCheckAtMs: Long = 0L
 
     init {
+        GeckoCookieBridge.setCopyBridgeListener { raw ->
+            copyFromWebBridge(raw)
+        }
         viewModelScope.launch {
             val persisted = repository.settingsFlow.first()
             val savedProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
@@ -1710,6 +1713,21 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun extractAndCopyTwoFactorKey() {
+        if (uiState.value.isGeckoEngine) {
+            GeckoCookieBridge.extractTwoFactorKey(
+                context = getApplication(),
+                darkModeEnabled = uiState.value.darkModeEnabled
+            ) { rawKey ->
+                val cleaned = TwoFactorKeyExtractor.cleanKeyCandidate(rawKey)
+                if (cleaned.isNotEmpty()) {
+                    copyToClipboard("2FA Secret Key", cleaned)
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA Copied: $cleaned"))
+                } else {
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA key not visible"))
+                }
+            }
+            return
+        }
         val wv = webViewRef ?: return
         wv.evaluateJavascript(TwoFactorKeyExtractor.JS_EXTRACT_2FA_KEY) { rawResult ->
             val raw = rawResult?.trim()?.removeSurrounding("\"").orEmpty()

@@ -37,7 +37,7 @@ object GeckoEngineController {
             .javaScriptEnabled(true)
             .webFontsEnabled(true)
             .automaticFontSizeAdjustment(true)
-            .fontInflation(true)
+            .fontInflation(false)
             .doubleTapZoomingEnabled(true)
             .inputAutoZoomEnabled(true)
             .aboutConfigEnabled(true)
@@ -68,10 +68,16 @@ object GeckoEngineController {
 
     fun applyFontScale(runtime: GeckoRuntime?, zoomPercent: Int) {
         if (runtime == null) return
-        val factor = (zoomPercent.coerceIn(50, 150) / 100f).coerceIn(0.60f, 1.50f)
+        val clamped = zoomPercent.coerceIn(50, 150)
+        val factor = clamped / 100f
         runCatching {
-            runtime.settings.setAutomaticFontSizeAdjustment(false)
-            runtime.settings.setFontSizeFactor(factor)
+            if (clamped == 100) {
+                runtime.settings.setAutomaticFontSizeAdjustment(true)
+                runtime.settings.setFontSizeFactor(1.0f)
+            } else {
+                runtime.settings.setAutomaticFontSizeAdjustment(false)
+                runtime.settings.setFontSizeFactor(factor)
+            }
         }
     }
 

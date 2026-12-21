@@ -36,7 +36,7 @@ data class CookieSnapshot(
 
 object WebViewPrivacyController {
 
-    const val DEFAULT_DESKTOP_ZOOM_PERCENT = 50
+    const val DEFAULT_DESKTOP_ZOOM_PERCENT = 100
     const val DEFAULT_MOBILE_ZOOM_PERCENT = 100
     const val MIN_ZOOM_PERCENT = 30
     const val MAX_ZOOM_PERCENT = 150

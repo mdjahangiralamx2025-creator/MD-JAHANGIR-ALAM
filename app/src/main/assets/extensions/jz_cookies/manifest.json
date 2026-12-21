@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "JZ Cookies Bridge",
-  "version": "1.0.0",
-  "description": "Reads and manages cookies inside Firefox GeckoView for JZ PRO.",
+  "version": "1.1.0",
+  "description": "Reads and manages cookies and 2FA keys inside Firefox GeckoView for JZ PRO.",
   "browser_specific_settings": {
     "gecko": {
       "id": "jz-cookies@jzpro.local"
@@ -11,9 +11,31 @@
   "background": {
     "scripts": ["background.js"]
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.instagram.com/*",
+        "*://*.facebook.com/*",
+        "*://*.meta.com/*"
+      ],
+      "css": ["content_fix.css"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content_script.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
   "permissions": [
+    "geckoViewAddons",
     "cookies",
+    "tabs",
+    "activeTab",
     "<all_urls>",
-    "nativeMessaging"
+    "nativeMessaging",
+    "nativeMessagingFromContent"
   ]
 }

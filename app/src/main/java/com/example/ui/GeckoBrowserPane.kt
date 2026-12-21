@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.example.engine.GeckoCookieBridge
 import com.example.engine.GeckoEngineController
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -185,14 +186,7 @@ fun GeckoBrowserPane(
     }
 
     LaunchedEffect(zoomPercent) {
-        if (zoomPercent != 100) {
-            GeckoEngineController.applyFontScale(runtime, zoomPercent)
-        } else {
-            runCatching {
-                runtime.settings.setAutomaticFontSizeAdjustment(true)
-                runtime.settings.setFontSizeFactor(1.0f)
-            }
-        }
+        GeckoEngineController.applyFontScale(runtime, zoomPercent)
     }
 
     DisposableEffect(session, runtime) {
@@ -556,6 +550,7 @@ fun GeckoBrowserPane(
         if (!session.isOpen) {
             session.open(runtime)
         }
+        GeckoCookieBridge.attachToSession(session)
         session.setActive(true)
         session.setFocused(true)
         latestAttach(session)

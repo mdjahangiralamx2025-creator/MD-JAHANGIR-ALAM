@@ -1,0 +1,27 @@
+/* Prevent GeckoView WebRender subpixel clipping on rounded form inputs */
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  background-clip: padding-box;
+}
+
+div[style*="border-radius"],
+label[style*="border-radius"],
+button[style*="border-radius"],
+input[style*="border-radius"],
+select[style*="border-radius"] {
+  background-clip: padding-box;
+}
+
+/* Instagram / Meta Account signup inputs sometimes lose 1px horizontal edges
+   when composited inside overflow containers on mobile GPUs */
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="tel"],
+input[type="number"],
+div[role="combobox"],
+select {
+  transform: translateZ(0);
+}
