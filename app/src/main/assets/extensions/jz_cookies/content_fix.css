@@ -14,14 +14,3 @@ select[style*="border-radius"] {
   background-clip: padding-box;
 }
 
-/* Instagram / Meta Account signup inputs sometimes lose 1px horizontal edges
-   when composited inside overflow containers on mobile GPUs */
-input[type="text"],
-input[type="password"],
-input[type="email"],
-input[type="tel"],
-input[type="number"],
-div[role="combobox"],
-select {
-  transform: translateZ(0);
-}

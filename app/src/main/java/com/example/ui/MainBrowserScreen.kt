@@ -400,6 +400,7 @@ fun MainBrowserScreen(
                     key(uiState.webViewEpoch, uiState.isGeckoEngine) {
                         if (uiState.isGeckoEngine) {
                             GeckoBrowserPane(
+                                sessionEpoch = uiState.webViewEpoch,
                                 initialUrl = uiState.currentUrl,
                                 desktopMode = uiState.desktopMode,
                                 zoomPercent = uiState.zoomPercent,

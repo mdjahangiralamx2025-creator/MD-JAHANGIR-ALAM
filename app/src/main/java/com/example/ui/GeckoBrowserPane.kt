@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.GeckoCookieBridge
 import com.example.engine.GeckoEngineController
 import org.mozilla.geckoview.AllowOrDeny
@@ -64,6 +67,7 @@ private data class ContextMenuTarget(
 
 @Composable
 fun GeckoBrowserPane(
+    sessionEpoch: Int,
     initialUrl: String,
     desktopMode: Boolean,
     zoomPercent: Int,
@@ -87,15 +91,19 @@ fun GeckoBrowserPane(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val runtime = remember(context) {
         GeckoEngineController.getOrCreateRuntime(context, darkModeEnabled)
     }
-    val session = remember {
-        GeckoEngineController.createSession(
+    val sessionPair = remember(sessionEpoch) {
+        GeckoEngineController.obtainSessionForEpoch(
+            epoch = sessionEpoch,
             desktopMode = desktopMode,
             customUserAgent = customUserAgent
         )
     }
+    val session = sessionPair.first
+    val isFreshSession = sessionPair.second
 
     val latestNavUpdate by rememberUpdatedState(onNavigationUpdate)
     val latestPageError by rememberUpdatedState(onPageError)
@@ -105,11 +113,11 @@ fun GeckoBrowserPane(
     val latestCrashRecover by rememberUpdatedState(onCrashRecover)
     val latestFullscreenChange by rememberUpdatedState(onFullscreenChange)
 
-    var lastUrl by remember { mutableStateOf(initialUrl) }
-    var lastTitle by remember { mutableStateOf("") }
-    var lastProgress by remember { mutableStateOf(0) }
-    var lastCanGoBack by remember { mutableStateOf(false) }
-    var lastCanGoForward by remember { mutableStateOf(false) }
+    var lastUrl by remember { mutableStateOf(GeckoEngineController.lastKnownUrl.ifBlank { initialUrl }) }
+    var lastTitle by remember { mutableStateOf(GeckoEngineController.lastKnownTitle) }
+    var lastProgress by remember { mutableStateOf(if (isFreshSession) 0 else 100) }
+    var lastCanGoBack by remember { mutableStateOf(GeckoEngineController.lastCanGoBack) }
+    var lastCanGoForward by remember { mutableStateOf(GeckoEngineController.lastCanGoForward) }
 
     var activePrompt by remember { mutableStateOf<ActiveGeckoPrompt?>(null) }
     var pendingFileReq by remember { mutableStateOf<PendingGeckoFileRequest?>(null) }
@@ -192,8 +200,9 @@ fun GeckoBrowserPane(
     DisposableEffect(session, runtime) {
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (url.startsWith("data:", ignoreCase = true)) return
+                if (url.startsWith("data:", ignoreCase = true) || url == "about:blank") return
                 lastUrl = url
+                GeckoEngineController.lastKnownUrl = url
                 lastProgress = 12
                 latestNavUpdate(
                     url,
@@ -208,11 +217,12 @@ fun GeckoBrowserPane(
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 lastProgress = progress.coerceIn(0, 100)
+                val stillLoading = lastProgress < 95
                 latestNavUpdate(
                     lastUrl,
                     lastTitle.ifBlank { null },
-                    lastProgress,
-                    lastProgress < 100,
+                    if (stillLoading) lastProgress else 100,
+                    stillLoading,
                     lastCanGoBack,
                     lastCanGoForward,
                     false
@@ -232,6 +242,13 @@ fun GeckoBrowserPane(
                     false
                 )
             }
+
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                sessionState: GeckoSession.SessionState
+            ) {
+                GeckoEngineController.lastSavedSessionState = sessionState
+            }
         }
 
         session.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -239,11 +256,12 @@ fun GeckoBrowserPane(
                 val clean = title.orEmpty().trim()
                 if (clean.isNotEmpty()) {
                     lastTitle = clean
+                    GeckoEngineController.lastKnownTitle = clean
                     latestNavUpdate(
                         lastUrl,
                         clean,
                         lastProgress,
-                        lastProgress < 100,
+                        lastProgress < 95,
                         lastCanGoBack,
                         lastCanGoForward,
                         false
@@ -256,10 +274,12 @@ fun GeckoBrowserPane(
             }
 
             override fun onCrash(session: GeckoSession) {
+                GeckoEngineController.releaseRetainedSessionForCrash(session)
                 latestCrashRecover()
             }
 
             override fun onKill(session: GeckoSession) {
+                GeckoEngineController.releaseRetainedSessionForCrash(session)
                 latestCrashRecover()
             }
 
@@ -288,11 +308,12 @@ fun GeckoBrowserPane(
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 lastCanGoBack = canGoBack
+                GeckoEngineController.lastCanGoBack = canGoBack
                 latestNavUpdate(
                     lastUrl,
                     lastTitle.ifBlank { null },
                     lastProgress,
-                    lastProgress < 100,
+                    lastProgress < 95,
                     canGoBack,
                     lastCanGoForward,
                     false
@@ -301,11 +322,12 @@ fun GeckoBrowserPane(
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 lastCanGoForward = canGoForward
+                GeckoEngineController.lastCanGoForward = canGoForward
                 latestNavUpdate(
                     lastUrl,
                     lastTitle.ifBlank { null },
                     lastProgress,
-                    lastProgress < 100,
+                    lastProgress < 95,
                     lastCanGoBack,
                     canGoForward,
                     false
@@ -321,11 +343,12 @@ fun GeckoBrowserPane(
                 val next = url.orEmpty()
                 if (next.isBlank() || next.startsWith("data:", ignoreCase = true)) return
                 lastUrl = next
+                GeckoEngineController.lastKnownUrl = next
                 latestNavUpdate(
                     next,
                     lastTitle.ifBlank { null },
                     lastProgress,
-                    lastProgress < 100,
+                    lastProgress < 95,
                     lastCanGoBack,
                     lastCanGoForward,
                     false
@@ -547,25 +570,54 @@ fun GeckoBrowserPane(
             }
         }
 
-        if (!session.isOpen) {
+        val wasAlreadyOpen = session.isOpen
+        if (!wasAlreadyOpen) {
             session.open(runtime)
         }
         GeckoCookieBridge.attachToSession(session)
+        runCatching { session.setPriorityHint(GeckoSession.PRIORITY_HIGH) }
         session.setActive(true)
         session.setFocused(true)
         latestAttach(session)
-        session.loadUri(initialUrl)
+        if (!wasAlreadyOpen) {
+            val savedState = GeckoEngineController.lastSavedSessionState
+            if (savedState != null) {
+                runCatching { session.restoreState(savedState) }
+                    .onFailure { session.loadUri(initialUrl) }
+            } else {
+                session.loadUri(initialUrl)
+            }
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    runCatching { session.flushSessionState() }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (session.isOpen) {
+                        runCatching { session.setPriorityHint(GeckoSession.PRIORITY_HIGH) }
+                        session.setActive(true)
+                        session.setFocused(true)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            runCatching { session.flushSessionState() }
             pendingFileReq?.let { prev -> prev.result.completeSafe(prev.prompt.dismiss()) }
             pendingFileReq = null
             pendingMedia?.callback?.let { runCatching { it.reject() } }
             pendingMedia = null
             pendingAndroidCallback?.reject()
             pendingAndroidCallback = null
-            runCatching { session.setActive(false) }
             latestDetach(session)
-            runCatching { session.close() }
+            // Keep the live GeckoSession retained across minimize/recomposition!
+            // It is only closed explicitly when sessionEpoch changes or on Delete/crash.
         }
     }
 

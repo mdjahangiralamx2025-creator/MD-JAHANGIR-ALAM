@@ -20,6 +20,20 @@ object GeckoEngineController {
 
     @Volatile
     private var runtimeInstance: GeckoRuntime? = null
+    @Volatile
+    private var retainedSession: GeckoSession? = null
+    @Volatile
+    private var retainedEpoch: Int = -1
+    @Volatile
+    var lastSavedSessionState: GeckoSession.SessionState? = null
+    @Volatile
+    var lastKnownUrl: String = ""
+    @Volatile
+    var lastKnownTitle: String = ""
+    @Volatile
+    var lastCanGoBack: Boolean = false
+    @Volatile
+    var lastCanGoForward: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun isGeckoBrowser(browserId: String): Boolean =
@@ -43,6 +57,8 @@ object GeckoEngineController {
             .aboutConfigEnabled(true)
             .extensionsProcessEnabled(true)
             .extensionsWebAPIEnabled(true)
+            .fissionEnabled(false)
+            .lowMemoryDetection(false)
             .consoleOutput(false)
             .preferredColorScheme(
                 if (darkModeEnabled) GeckoRuntimeSettings.COLOR_SCHEME_DARK
@@ -104,7 +120,58 @@ object GeckoEngineController {
         if (cleanCustomUa.isNotEmpty()) {
             builder.userAgentOverride(cleanCustomUa)
         }
-        return GeckoSession(builder.build())
+        return GeckoSession(builder.build()).also { session ->
+            runCatching { session.setPriorityHint(GeckoSession.PRIORITY_HIGH) }
+        }
+    }
+
+    /**
+     * Returns the live retained GeckoSession for [epoch] so minimizing the app,
+     * opening the keyboard, or minor Activity/Compose recreations NEVER reload the page
+     * or wipe typed form fields. Returns a Pair(session, isFreshlyCreated).
+     */
+    @Synchronized
+    fun obtainSessionForEpoch(
+        epoch: Int,
+        desktopMode: Boolean,
+        customUserAgent: String? = null
+    ): Pair<GeckoSession, Boolean> {
+        val current = retainedSession
+        if (current != null && retainedEpoch == epoch && current.isOpen) {
+            return current to false
+        }
+        // Only close the old session when explicitly moving to a new epoch (e.g. Delete/MAC reset)
+        if (current != null && retainedEpoch != epoch) {
+            runCatching { current.close() }
+            retainedSession = null
+            lastSavedSessionState = null
+        } else if (current != null && !current.isOpen) {
+            retainedSession = null
+        }
+        val created = createSession(desktopMode = desktopMode, customUserAgent = customUserAgent)
+        retainedSession = created
+        retainedEpoch = epoch
+        return created to true
+    }
+
+    @Synchronized
+    fun resetRetainedSession() {
+        val current = retainedSession
+        retainedSession = null
+        retainedEpoch = -1
+        lastSavedSessionState = null
+        if (current != null) {
+            runCatching { current.close() }
+        }
+    }
+
+    @Synchronized
+    fun releaseRetainedSessionForCrash(failed: GeckoSession) {
+        if (retainedSession === failed) {
+            retainedSession = null
+            retainedEpoch = -1
+        }
+        runCatching { failed.close() }
     }
 
     fun applySessionMode(

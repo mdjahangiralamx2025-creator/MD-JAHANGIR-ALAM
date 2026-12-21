@@ -559,6 +559,16 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onWebViewResumed() {
+        val gs = geckoSessionRef
+        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
+            runCatching {
+                gs.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                gs.setActive(true)
+                gs.setFocused(true)
+            }
+            refreshExitIpSilently(delayMs = 400L)
+            return
+        }
         val wv = webViewRef ?: return
         runCatching {
             wv.onResume()
@@ -910,6 +920,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         if (state.isGeckoEngine) {
+            GeckoEngineController.lastSavedSessionState = null
             GeckoEngineController.clearAllSessionData(
                 context = getApplication(),
                 darkModeEnabled = state.darkModeEnabled
