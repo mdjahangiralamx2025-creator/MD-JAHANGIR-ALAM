@@ -14,6 +14,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.JzRepository
 import com.example.engine.CookieSnapshot
+import com.example.engine.GeckoCookieBridge
 import com.example.engine.GeckoEngineController
 import com.example.engine.ProxyCheckResult
 import com.example.engine.ProxyNetworkEngine
@@ -74,8 +75,8 @@ data class BrowserUiState(
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
     val selectedBrowserId: String = "firefox",
-    val selectedPhoneId: String = "s24_ultra",
-    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("firefox", "s24_ultra"),
+    val selectedPhoneId: String = "s25_ultra",
+    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("firefox", "s25_ultra"),
     val customUserAgent: String = "",
     val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
     val sessionNumber: Int = 1,
@@ -86,7 +87,7 @@ data class BrowserUiState(
     val darkModeEnabled: Boolean = true
 ) {
     val isGeckoEngine: Boolean
-        get() = GeckoEngineController.isGeckoBrowser(selectedBrowserId)
+        get() = true
 }
 
 sealed interface BrowserEffect {
@@ -998,7 +999,18 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun copyFacebookUid() {
         if (uiState.value.isGeckoEngine) {
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Isolated Firefox Gecko jar — switch to Chromium to export UID"))
+            GeckoCookieBridge.extractFacebookUid(
+                context = getApplication(),
+                darkModeEnabled = uiState.value.darkModeEnabled,
+                currentUrl = uiState.value.currentUrl
+            ) { uid ->
+                if (uid.isNotBlank() && uid != "0") {
+                    copyToClipboard("Facebook UID", uid)
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("FB UID Copied: $uid"))
+                } else {
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("No Facebook UID yet (login FB first)"))
+                }
+            }
             return
         }
         val cookieUid = WebViewPrivacyController.extractFacebookUid(uiState.value.currentUrl)
@@ -1045,7 +1057,25 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun copyActiveCookies() {
         if (uiState.value.isGeckoEngine) {
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Isolated Firefox Gecko jar — switch to Chromium to copy cookies"))
+            GeckoCookieBridge.readActiveCookies(
+                context = getApplication(),
+                darkModeEnabled = uiState.value.darkModeEnabled,
+                currentUrl = uiState.value.currentUrl
+            ) { snap ->
+                _transient.update { it.copy(activeCookiePreview = snap) }
+                if (snap.rawCookieHeader.isNotBlank()) {
+                    copyToClipboard("JZ PRO Firefox Cookies", snap.rawCookieHeader)
+                    val msg = when {
+                        snap.platformHint == "Facebook" && snap.dsUserId.isNotBlank() ->
+                            "FB Cookies Copied (UID: ${snap.dsUserId})"
+                        snap.hasSessionId -> "${snap.platformHint} Live Cookies Copied (${snap.cookieCount})"
+                        else -> "${snap.platformHint} Cookies Copied (${snap.cookieCount})"
+                    }
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus(msg))
+                } else {
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("No cookies found on this site yet"))
+                }
+            }
             return
         }
         val snap = WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl)
@@ -1182,9 +1212,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         val statusMsg = when {
-            profile.isCustom -> "Custom User-Agent Applied"
-            willBeGecko -> "Firefox (Real GeckoView Engine)"
-            else -> "${profile.name} (Chromium)"
+            profile.isCustom -> "Custom User-Agent Applied (Gecko 150)"
+            else -> "Firefox (Real Gecko 150 Engine)"
         }
         _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         viewModelScope.launch {
@@ -1195,7 +1224,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectPhone(phoneId: String) {
         val state = uiState.value
-        val browserId = if (state.selectedBrowserId == "custom") "chrome" else state.selectedBrowserId
+        val browserId = if (state.selectedBrowserId == "custom") "firefox" else state.selectedBrowserId
         val profile = DeviceProfileCatalog.buildProfile(
             browserId = browserId,
             phoneId = phoneId,
@@ -1589,6 +1618,56 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         hasRedirectedThisSession = false
         val wv = webViewRef
         val currentUrlSnapshot = uiState.value.currentUrl
+        if (uiState.value.isGeckoEngine) {
+            val effectiveTarget = if (targetSite == CookieSiteTarget.AUTO) parsed.detectedTarget else targetSite
+            val (landingUrl, domain) = when (effectiveTarget) {
+                CookieSiteTarget.FACEBOOK -> "https://m.facebook.com/" to "facebook.com"
+                CookieSiteTarget.INSTAGRAM -> "https://www.instagram.com/" to "instagram.com"
+                CookieSiteTarget.CURRENT_SITE, CookieSiteTarget.AUTO -> {
+                    val host = parsed.customDomain?.takeIf { it.isNotBlank() }
+                        ?: runCatching { Uri.parse(currentUrlSnapshot).host?.removePrefix("www.") }.getOrNull()
+                        ?: "instagram.com"
+                    "https://$host/" to host
+                }
+            }
+            GeckoEngineController.clearAllSessionData(
+                context = getApplication(),
+                darkModeEnabled = uiState.value.darkModeEnabled
+            ) {
+                GeckoCookieBridge.importCookies(
+                    context = getApplication(),
+                    darkModeEnabled = uiState.value.darkModeEnabled,
+                    targetUrl = landingUrl,
+                    domain = domain,
+                    cookieMap = parsed.cookieMap
+                ) { importedCount ->
+                    val activeGs = geckoSessionRef
+                    _transient.update {
+                        it.copy(
+                            currentUrl = landingUrl,
+                            urlInput = "",
+                            pageError = null,
+                            isSlowLoading = false,
+                            loadProgress = 12,
+                            isLoading = true,
+                            webViewEpoch = if (activeGs == null || !activeGs.isOpen) it.webViewEpoch + 1 else it.webViewEpoch
+                        )
+                    }
+                    if (activeGs != null && activeGs.isOpen) {
+                        runCatching {
+                            activeGs.stop()
+                            activeGs.loadUri(landingUrl)
+                        }
+                    }
+                    restartLoadingWatchdog()
+                    val hostLabel = runCatching { Uri.parse(landingUrl).host?.removePrefix("www.") }.getOrNull()
+                        ?: "Site"
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("Firefox Cookies Applied ($importedCount) • $hostLabel"))
+                    onSuccess()
+                }
+            }
+            return
+        }
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             WebViewPrivacyController.injectCookiesUniversal(
                 parsed = parsed,

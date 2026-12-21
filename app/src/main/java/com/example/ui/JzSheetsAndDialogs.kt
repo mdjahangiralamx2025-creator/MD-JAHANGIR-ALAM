@@ -1405,18 +1405,18 @@ fun QuickSetBrowserDialog(
                             )
                             val isGecko = brand.id == "firefox"
                             Surface(
-                                color = if (isGecko) Color(0xFFFF7139).copy(alpha = 0.16f) else CyanPrimary.copy(alpha = 0.12f),
+                                color = Color(0xFFFF7139).copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(6.dp),
                                 border = BorderStroke(
                                     0.8.dp,
-                                    if (isGecko) Color(0xFFFF7139).copy(alpha = 0.65f) else CyanPrimary.copy(alpha = 0.45f)
+                                    Color(0xFFFF7139).copy(alpha = 0.65f)
                                 )
                             ) {
                                 Text(
-                                    text = if (isGecko) "Gecko" else "Chromium",
+                                    text = if (isGecko) com.example.engine.GeckoEngineController.ENGINE_LABEL else "Firefox",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isGecko) Color(0xFFFF7139) else CyanPrimary,
+                                    color = Color(0xFFFF7139),
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }

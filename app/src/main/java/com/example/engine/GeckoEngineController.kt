@@ -30,6 +30,7 @@ object GeckoEngineController {
         val existing = runtimeInstance
         if (existing != null) {
             applyThemeMode(existing, darkModeEnabled)
+            GeckoCookieBridge.ensureInstalled(existing)
             return existing
         }
         val settings = GeckoRuntimeSettings.Builder()
@@ -50,6 +51,7 @@ object GeckoEngineController {
             .build()
         return GeckoRuntime.create(context.applicationContext, settings).also {
             runtimeInstance = it
+            GeckoCookieBridge.ensureInstalled(it)
         }
     }
 

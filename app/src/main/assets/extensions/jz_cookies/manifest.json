@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "name": "JZ Cookies Bridge",
+  "version": "1.0.0",
+  "description": "Reads and manages cookies inside Firefox GeckoView for JZ PRO.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "jz-cookies@jzpro.local"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "permissions": [
+    "cookies",
+    "<all_urls>",
+    "nativeMessaging"
+  ]
+}

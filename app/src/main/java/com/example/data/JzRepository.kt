@@ -76,14 +76,14 @@ class JzRepository(private val context: Context) {
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
-            selectedBrowserId = if (prefs[Keys.GECKO_DEFAULT_V1_MIGRATED] != true) {
-                "firefox"
-            } else {
-                prefs[Keys.SELECTED_BROWSER_ID]?.takeIf {
-                    it == "custom" || it in setOf("brave", "firefox", "chrome", "opera", "edge", "vivaldi", "lemur", "quetta")
-                } ?: "firefox"
-            },
-            selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID] ?: "s24_ultra",
+            selectedBrowserId = "firefox",
+            selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID]?.takeIf { id ->
+                id in setOf(
+                    "s25_ultra", "s24_ultra", "iphone_16_pro_max", "iphone_15_pro",
+                    "pixel_9_pro_xl", "oneplus_13", "xiaomi_15_pro", "vivo_x200_pro",
+                    "rog_phone_8", "ipad_pro_m4"
+                )
+            } ?: "s25_ultra",
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,

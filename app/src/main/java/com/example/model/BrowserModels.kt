@@ -100,81 +100,23 @@ object DeviceProfileCatalog {
     private const val EDGE_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
 
-    // 8 selected web browsers with real brand logos & standard User-Agents
+    // Single real browser engine: Mozilla Firefox (Gecko 150)
     val browsers: List<BrowserBrand> = listOf(
-        BrowserBrand("brave", "Brave", "Brave", R.drawable.ic_browser_brave, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("firefox", "Firefox", "Firefox", R.drawable.ic_browser_firefox, FIREFOX_DESKTOP_WIN, ""),
-        BrowserBrand("chrome", "Google Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("opera", "Opera", "Opera", R.drawable.ic_browser_opera, OPERA_DESKTOP_WIN, " OPR/85.1.4480.82110"),
-        BrowserBrand("edge", "Microsoft Edge", "Edge", R.drawable.ic_browser_edge, EDGE_DESKTOP_WIN, " EdgA/131.0.2903.78"),
-        BrowserBrand("vivaldi", "Vivaldi", "Vivaldi", R.drawable.ic_browser_vivaldi, CHROME_DESKTOP_WIN, " Vivaldi/7.0.3505.84"),
-        BrowserBrand("lemur", "Lemur Browser", "Lemur", R.drawable.ic_browser_lemur, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("quetta", "Quetta Browser", "Quetta", R.drawable.ic_browser_quetta, CHROME_DESKTOP_WIN, "")
+        BrowserBrand("firefox", "Firefox", "Firefox", R.drawable.ic_browser_firefox, FIREFOX_DESKTOP_WIN, "")
     )
 
-    // 51 real phone & tablet models across 22 global brands with logos + model & OS info
+    // Top 10 flagship real phone & tablet models with real logos, model codes & OS versions
     val phones: List<PhoneDeviceSpec> = listOf(
-        // Samsung
         PhoneDeviceSpec("s25_ultra", "Galaxy S25 Ultra", "Galaxy S25 Ultra", R.drawable.ic_phone_samsung, "15", "Android 15", "SM-S938B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
         PhoneDeviceSpec("s24_ultra", "Galaxy S24 Ultra", "Galaxy S24 Ultra", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-S928B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("s23_ultra", "Galaxy S23 Ultra", "Galaxy S23 Ultra", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-S918B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("z_fold6", "Galaxy Z Fold 6", "Galaxy Z Fold 6", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-F956B", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 420, screenHeight = 920, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("a55", "Galaxy A55 5G", "Galaxy A55 5G", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-A556E", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 892, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("a54", "Galaxy A54 5G", "Galaxy A54 5G", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-A546E", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 892, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("a15", "Galaxy A15 5G", "Galaxy A15 5G", R.drawable.ic_phone_samsung, "14", "Android 14", "SM-A156E", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 384, screenHeight = 854, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 6),
-        // Apple
         PhoneDeviceSpec("iphone_16_pro_max", "iPhone 16 Pro Max", "iPhone 16 Pro Max", R.drawable.ic_phone_apple, "18_2", "iOS 18.2", "iPhone17,2", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 440, screenHeight = 956, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 8),
-        PhoneDeviceSpec("iphone_16", "iPhone 16 Pro", "iPhone 16 Pro", R.drawable.ic_phone_apple, "18_2", "iOS 18.2", "iPhone17,1", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 402, screenHeight = 874, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 8),
-        PhoneDeviceSpec("iphone_15", "iPhone 15 Pro", "iPhone 15 Pro", R.drawable.ic_phone_apple, "17_7", "iOS 17.7", "iPhone16,1", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 393, screenHeight = 852, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 8),
-        PhoneDeviceSpec("iphone_15_base", "iPhone 15", "iPhone 15", R.drawable.ic_phone_apple, "17_7", "iOS 17.7", "iPhone15,4", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 393, screenHeight = 852, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 6),
-        PhoneDeviceSpec("iphone_14", "iPhone 14", "iPhone 14", R.drawable.ic_phone_apple, "17_6", "iOS 17.6", "iPhone14,7", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 390, screenHeight = 844, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 6),
-        PhoneDeviceSpec("iphone_13", "iPhone 13", "iPhone 13", R.drawable.ic_phone_apple, "17_5", "iOS 17.5", "iPhone14,5", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 390, screenHeight = 844, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 4),
-        PhoneDeviceSpec("ipad_pro_m4", "iPad Pro M4", "iPad Pro M4", R.drawable.ic_phone_apple, "18_2", "iPadOS 18.2", "iPad16,3", isIos = true, platform = "iPad", vendor = "Apple Computer, Inc.", screenWidth = 1024, screenHeight = 1366, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        // Google Pixel
+        PhoneDeviceSpec("iphone_15_pro", "iPhone 15 Pro", "iPhone 15 Pro", R.drawable.ic_phone_apple, "17_7", "iOS 17.7", "iPhone16,1", isIos = true, platform = "iPhone", vendor = "Apple Computer, Inc.", screenWidth = 393, screenHeight = 852, dpr = 3.0f, hardwareConcurrency = 6, deviceMemoryGb = 8),
         PhoneDeviceSpec("pixel_9_pro_xl", "Pixel 9 Pro XL", "Pixel 9 Pro XL", R.drawable.ic_phone_pixel, "15", "Android 15", "Pixel 9 Pro XL", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 448, screenHeight = 998, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("pixel_9", "Pixel 9 Pro", "Pixel 9 Pro", R.drawable.ic_phone_pixel, "15", "Android 15", "Pixel 9 Pro", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("pixel_8", "Pixel 8", "Pixel 8", R.drawable.ic_phone_pixel, "15", "Android 15", "Pixel 8", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("pixel_7_pro", "Pixel 7 Pro", "Pixel 7 Pro", R.drawable.ic_phone_pixel, "14", "Android 14", "Pixel 7 Pro", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 892, dpr = 3.5f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        // Xiaomi / Redmi / POCO
-        PhoneDeviceSpec("xiaomi_15_pro", "Xiaomi 15 Pro", "Xiaomi 15 Pro", R.drawable.ic_phone_xiaomi, "15", "Android 15", "24101PNB7C", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("xiaomi_14", "Xiaomi 14 Pro", "Xiaomi 14 Pro", R.drawable.ic_phone_xiaomi, "14", "Android 14", "23116PN5BC", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("redmi_14_pro", "Redmi Note 14 Pro", "Redmi Note 14 Pro", R.drawable.ic_phone_redmi, "14", "Android 14", "24090RA29G", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("redmi_13_pro", "Redmi Note 13 Pro", "Redmi Note 13 Pro", R.drawable.ic_phone_redmi, "13", "Android 13", "2312DRA50G", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("redmi_14c", "Redmi 14C", "Redmi 14C", R.drawable.ic_phone_redmi, "14", "Android 14", "2409BRN2CL", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 360, screenHeight = 820, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 6),
-        PhoneDeviceSpec("redmi_13c", "Redmi 13C", "Redmi 13C", R.drawable.ic_phone_redmi, "13", "Android 13", "23100RN82L", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 360, screenHeight = 800, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 6),
-        PhoneDeviceSpec("poco_f6_pro", "POCO F6 Pro", "POCO F6 Pro", R.drawable.ic_phone_poco, "14", "Android 14", "23113RKC6G", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 406, screenHeight = 902, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("poco_x6", "POCO X6 Pro", "POCO X6 Pro", R.drawable.ic_phone_poco, "14", "Android 14", "2311DRK48G", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 406, screenHeight = 902, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        // OnePlus
         PhoneDeviceSpec("oneplus_13", "OnePlus 13", "OnePlus 13", R.drawable.ic_phone_oneplus, "15", "Android 15", "CPH2653", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 919, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("oneplus_12", "OnePlus 12", "OnePlus 12", R.drawable.ic_phone_oneplus, "14", "Android 14", "CPH2583", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 919, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("oneplus_nord4", "OnePlus Nord 4", "OnePlus Nord 4", R.drawable.ic_phone_oneplus, "14", "Android 14", "CPH2663", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        // Vivo & iQOO
+        PhoneDeviceSpec("xiaomi_15_pro", "Xiaomi 15 Pro", "Xiaomi 15 Pro", R.drawable.ic_phone_xiaomi, "15", "Android 15", "24101PNB7C", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
         PhoneDeviceSpec("vivo_x200_pro", "Vivo X200 Pro", "Vivo X200 Pro", R.drawable.ic_phone_vivo, "15", "Android 15", "V2413", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("vivo_v30", "Vivo V30", "Vivo V30", R.drawable.ic_phone_vivo, "14", "Android 14", "V2318", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("iqoo_13", "iQOO 13 5G", "iQOO 13", R.drawable.ic_phone_iqoo, "15", "Android 15", "I2401", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        // Oppo & Realme
-        PhoneDeviceSpec("oppo_find_x8", "Oppo Find X8 Pro", "Oppo Find X8 Pro", R.drawable.ic_phone_oppo, "15", "Android 15", "CPH2659", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("oppo_reno12", "Oppo Reno 12", "Oppo Reno 12", R.drawable.ic_phone_oppo, "14", "Android 14", "CPH2625", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("oppo_a79", "Oppo A79 5G", "Oppo A79 5G", R.drawable.ic_phone_oppo, "14", "Android 14", "CPH2557", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 384, screenHeight = 854, dpr = 2.25f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("realme_gt6", "Realme GT 6", "Realme GT 6", R.drawable.ic_phone_realme, "14", "Android 14", "RMX3851", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("realme_12", "Realme 12 Pro", "Realme 12 Pro", R.drawable.ic_phone_realme, "14", "Android 14", "RMX3842", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        // Huawei & Honor
-        PhoneDeviceSpec("huawei_pura70", "Huawei Pura 70 Pro", "Huawei Pura 70", R.drawable.ic_phone_huawei, "12", "Android 12", "HBN-LX9", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("honor_magic6", "Honor Magic 6 Pro", "Honor Magic 6", R.drawable.ic_phone_honor, "14", "Android 14", "BVL-N49", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 3.0f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("honor_200_pro", "Honor 200 Pro", "Honor 200 Pro", R.drawable.ic_phone_honor, "14", "Android 14", "ELP-NX9", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        // ASUS, Sony, RedMagic, Nothing, Motorola
         PhoneDeviceSpec("rog_phone_8", "ASUS ROG Phone 8", "ROG Phone 8", R.drawable.ic_phone_asus, "14", "Android 14", "ASUS_AI2401", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("xperia_1_vi", "Sony Xperia 1 VI", "Xperia 1 VI", R.drawable.ic_phone_sony, "14", "Android 14", "XQ-EC54", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 892, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("redmagic_9_pro", "RedMagic 9 Pro", "RedMagic 9 Pro", R.drawable.ic_phone_redmagic, "14", "Android 14", "NX769J", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 16),
-        PhoneDeviceSpec("moto_edge50", "Motorola Edge 50", "Moto Edge 50", R.drawable.ic_phone_motorola, "14", "Android 14", "XT2407-1", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.75f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("nothing_2", "Nothing Phone (2)", "Nothing Phone 2", R.drawable.ic_phone_nothing, "14", "Android 14", "A065", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("nothing_2a", "Nothing Phone (2a)", "Nothing Phone 2a", R.drawable.ic_phone_nothing, "14", "Android 14", "A142", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 412, screenHeight = 915, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        // Tecno, Infinix, Nokia, Itel
-        PhoneDeviceSpec("tecno_camon30", "Tecno Camon 30", "Tecno Camon 30", R.drawable.ic_phone_tecno, "14", "Android 14", "CL6", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("infinix_gt20", "Infinix GT 20 Pro", "Infinix GT 20", R.drawable.ic_phone_infinix, "14", "Android 14", "X6871", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 12),
-        PhoneDeviceSpec("infinix_note40", "Infinix Note 40", "Infinix Note 40", R.drawable.ic_phone_infinix, "14", "Android 14", "X6853", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 393, screenHeight = 873, dpr = 2.625f, hardwareConcurrency = 8, deviceMemoryGb = 8),
-        PhoneDeviceSpec("nokia_g42", "Nokia G42 5G", "Nokia G42 5G", R.drawable.ic_phone_nokia, "14", "Android 14", "TA-1581", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 360, screenHeight = 806, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 6),
-        PhoneDeviceSpec("itel_s24", "Itel S24", "Itel S24", R.drawable.ic_phone_itel, "14", "Android 14", "S666LN", platform = "Linux armv8l", vendor = "Google Inc.", screenWidth = 360, screenHeight = 800, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 8)
+        PhoneDeviceSpec("ipad_pro_m4", "iPad Pro M4", "iPad Pro M4", R.drawable.ic_phone_apple, "18_2", "iPadOS 18.2", "iPad16,3", isIos = true, platform = "iPad", vendor = "Apple Computer, Inc.", screenWidth = 1024, screenHeight = 1366, dpr = 2.0f, hardwareConcurrency = 8, deviceMemoryGb = 16)
     )
 
     fun buildProfile(browserId: String, phoneId: String, customUa: String = ""): DeviceProfile {

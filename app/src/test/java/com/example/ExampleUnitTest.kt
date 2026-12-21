@@ -19,26 +19,23 @@ class ExampleUnitTest {
 
   @Test
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
-    assertEquals(8, DeviceProfileCatalog.browsers.size)
+    assertEquals(1, DeviceProfileCatalog.browsers.size)
     assertEquals(
-      setOf("brave", "firefox", "chrome", "opera", "edge", "vivaldi", "lemur", "quetta"),
+      setOf("firefox"),
       DeviceProfileCatalog.browsers.map { it.id }.toSet()
     )
-    assertEquals(51, DeviceProfileCatalog.phones.size)
-    val profile = DeviceProfileCatalog.buildProfile("firefox", "redmi_13_pro")
-    assertEquals("Firefox • Redmi Note 13 Pro", profile.name)
+    assertEquals(10, DeviceProfileCatalog.phones.size)
+    val profile = DeviceProfileCatalog.buildProfile("firefox", "s25_ultra")
+    assertEquals("Firefox • Galaxy S25 Ultra", profile.name)
     assertTrue(profile.mobileUserAgent.contains("Firefox/"))
 
-    val brave = DeviceProfileCatalog.buildProfile("brave", "huawei_pura70")
-    assertEquals("Brave • Huawei Pura 70", brave.name)
-    assertTrue(brave.mobileUserAgent.contains("HBN-LX9"))
+    val iphone = DeviceProfileCatalog.buildProfile("firefox", "iphone_16_pro_max")
+    assertEquals("iPhone", iphone.platform)
+    assertTrue(iphone.mobileUserAgent.contains("iPhone;"))
 
-    val quetta = DeviceProfileCatalog.buildProfile("quetta", "s25_ultra")
-    assertEquals("Quetta • Galaxy S25 Ultra", quetta.name)
-
-    val lemur = DeviceProfileCatalog.buildProfile("lemur", "ipad_pro_m4")
-    assertEquals("iPad", lemur.platform)
-    assertTrue(lemur.mobileUserAgent.contains("iPad;"))
+    val ipad = DeviceProfileCatalog.buildProfile("firefox", "ipad_pro_m4")
+    assertEquals("iPad", ipad.platform)
+    assertTrue(ipad.mobileUserAgent.contains("iPad;"))
   }
 
   @Test
