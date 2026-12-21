@@ -771,6 +771,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val minAllowed = if (state.desktopMode) WebViewPrivacyController.MIN_ZOOM_PERCENT else 50
         val next = rawPercent.coerceIn(minAllowed, WebViewPrivacyController.MAX_ZOOM_PERCENT)
         val wv = webViewRef
+        if (state.isGeckoEngine) {
+            GeckoEngineController.applyFontScale(GeckoEngineController.getRuntimeIfReady(), next)
+            viewModelScope.launch {
+                if (state.desktopMode) repository.setDesktopZoomPercent(next)
+                else repository.setMobileZoomPercent(next)
+            }
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Firefox Zoom: $next%"))
+            return
+        }
         if (state.desktopMode) {
             if (wv != null) {
                 WebViewPrivacyController.syncViewportForUrl(
@@ -821,6 +830,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
             runCatching {
                 gs.stop()
+                gs.purgeHistory()
                 gs.loadUri(URL_IG_HOME)
             }
             return
@@ -849,11 +859,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         restartLoadingWatchdog()
         val gs = geckoSessionRef
         if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            val target = uiState.value.currentUrl.takeIf { it.startsWith("http") } ?: URL_IG_HOME
-            runCatching {
-                gs.stop()
-                gs.loadUri(normalizeUrl(target))
-            }
+            GeckoEngineController.reloadBypassCache(gs)
             return
         }
         if (wv != null) {
@@ -991,6 +997,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun copyFacebookUid() {
+        if (uiState.value.isGeckoEngine) {
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Isolated Firefox Gecko jar — switch to Chromium to export UID"))
+            return
+        }
         val cookieUid = WebViewPrivacyController.extractFacebookUid(uiState.value.currentUrl)
         if (cookieUid.isNotBlank()) {
             copyToClipboard("Facebook UID", cookieUid)
@@ -1034,6 +1044,10 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun copyActiveCookies() {
+        if (uiState.value.isGeckoEngine) {
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Isolated Firefox Gecko jar — switch to Chromium to copy cookies"))
+            return
+        }
         val snap = WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl)
         _transient.update { it.copy(activeCookiePreview = snap) }
         if (snap.rawCookieHeader.isNotBlank()) {
@@ -1078,6 +1092,26 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleDesktopMode() {
         val state = uiState.value
         val next = !state.desktopMode
+        if (state.isGeckoEngine) {
+            val gs = geckoSessionRef
+            if (gs != null && gs.isOpen) {
+                GeckoEngineController.applySessionMode(
+                    session = gs,
+                    desktopMode = next,
+                    customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
+                )
+                GeckoEngineController.reloadBypassCache(gs)
+            }
+            viewModelScope.launch {
+                repository.setDesktopMode(next)
+            }
+            _effects.tryEmit(
+                BrowserEffect.ShowTopStatus(
+                    if (next) "Firefox Desktop Site ON" else "Firefox Mobile Site ON"
+                )
+            )
+            return
+        }
         reloadCurrentOrLoad(
             targetUrl = null,
             desktopMode = next,
@@ -1239,6 +1273,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         webViewRef?.let { wv ->
             WebViewPrivacyController.applyThemeMode(wv, next)
         }
+        GeckoEngineController.applyThemeMode(GeckoEngineController.getRuntimeIfReady(), next)
         viewModelScope.launch {
             repository.setDarkMode(next)
         }

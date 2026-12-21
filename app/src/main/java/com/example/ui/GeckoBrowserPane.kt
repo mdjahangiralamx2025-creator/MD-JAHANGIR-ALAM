@@ -1,13 +1,25 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,12 +30,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.engine.GeckoEngineController
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
@@ -35,10 +50,22 @@ private data class PendingGeckoMediaRequest(
     val callback: GeckoSession.PermissionDelegate.MediaCallback
 )
 
+private data class PendingGeckoFileRequest(
+    val prompt: GeckoSession.PromptDelegate.FilePrompt,
+    val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
+)
+
+private data class ContextMenuTarget(
+    val linkUri: String?,
+    val imageUri: String?,
+    val title: String?
+)
+
 @Composable
 fun GeckoBrowserPane(
     initialUrl: String,
     desktopMode: Boolean,
+    zoomPercent: Int,
     customUserAgent: String?,
     darkModeEnabled: Boolean,
     onAttachSession: (GeckoSession) -> Unit,
@@ -53,6 +80,9 @@ fun GeckoBrowserPane(
         clearError: Boolean
     ) -> Unit,
     onPageError: (String) -> Unit,
+    onCrashRecover: () -> Unit,
+    onFullscreenChange: (Boolean) -> Unit,
+    onCopyText: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -71,6 +101,8 @@ fun GeckoBrowserPane(
     val latestDarkMode by rememberUpdatedState(darkModeEnabled)
     val latestAttach by rememberUpdatedState(onAttachSession)
     val latestDetach by rememberUpdatedState(onDetachSession)
+    val latestCrashRecover by rememberUpdatedState(onCrashRecover)
+    val latestFullscreenChange by rememberUpdatedState(onFullscreenChange)
 
     var lastUrl by remember { mutableStateOf(initialUrl) }
     var lastTitle by remember { mutableStateOf("") }
@@ -78,12 +110,46 @@ fun GeckoBrowserPane(
     var lastCanGoBack by remember { mutableStateOf(false) }
     var lastCanGoForward by remember { mutableStateOf(false) }
 
+    var activePrompt by remember { mutableStateOf<ActiveGeckoPrompt?>(null) }
+    var pendingFileReq by remember { mutableStateOf<PendingGeckoFileRequest?>(null) }
+    var contextMenuTarget by remember { mutableStateOf<ContextMenuTarget?>(null) }
+
     var pendingMedia by remember { mutableStateOf<PendingGeckoMediaRequest?>(null) }
     var showMediaDialog by remember { mutableStateOf(false) }
     var pendingAndroidCallback by remember {
         mutableStateOf<GeckoSession.PermissionDelegate.Callback?>(null)
     }
     val allowedOrigins = remember { mutableStateOf(setOf<String>()) }
+
+    val singleFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        val req = pendingFileReq
+        pendingFileReq = null
+        if (req != null) {
+            confirmGeckoFiles(context, req.prompt, req.result, listOfNotNull(uri))
+        }
+    }
+
+    val multiFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        val req = pendingFileReq
+        pendingFileReq = null
+        if (req != null) {
+            confirmGeckoFiles(context, req.prompt, req.result, uris)
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val req = pendingFileReq
+        pendingFileReq = null
+        if (req != null) {
+            confirmGeckoFiles(context, req.prompt, req.result, listOfNotNull(uri))
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -118,6 +184,17 @@ fun GeckoBrowserPane(
         GeckoEngineController.applySessionMode(session, desktopMode, customUserAgent)
     }
 
+    LaunchedEffect(zoomPercent) {
+        if (zoomPercent != 100) {
+            GeckoEngineController.applyFontScale(runtime, zoomPercent)
+        } else {
+            runCatching {
+                runtime.settings.setAutomaticFontSizeAdjustment(true)
+                runtime.settings.setFontSizeFactor(1.0f)
+            }
+        }
+    }
+
     DisposableEffect(session, runtime) {
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
@@ -150,17 +227,16 @@ fun GeckoBrowserPane(
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 lastProgress = 100
-                if (success) {
-                    latestNavUpdate(
-                        lastUrl,
-                        lastTitle.ifBlank { null },
-                        100,
-                        false,
-                        lastCanGoBack,
-                        lastCanGoForward,
-                        false
-                    )
-                }
+                // Always clear spinner even when a navigation was stopped or redirected
+                latestNavUpdate(
+                    lastUrl,
+                    lastTitle.ifBlank { null },
+                    100,
+                    false,
+                    lastCanGoBack,
+                    lastCanGoForward,
+                    false
+                )
             }
         }
 
@@ -177,6 +253,39 @@ fun GeckoBrowserPane(
                         lastCanGoBack,
                         lastCanGoForward,
                         false
+                    )
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                latestFullscreenChange(fullScreen)
+            }
+
+            override fun onCrash(session: GeckoSession) {
+                latestCrashRecover()
+            }
+
+            override fun onKill(session: GeckoSession) {
+                latestCrashRecover()
+            }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement
+            ) {
+                val link = element.linkUri?.takeIf { it.isNotBlank() }
+                val img = element.srcUri?.takeIf {
+                    it.isNotBlank() && element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
+                }
+                if (link != null || img != null) {
+                    contextMenuTarget = ContextMenuTarget(
+                        linkUri = link,
+                        imageUri = img,
+                        title = element.linkText?.takeIf { it.isNotBlank() }
+                            ?: element.title?.takeIf { it.isNotBlank() }
+                            ?: element.altText?.takeIf { it.isNotBlank() }
                     )
                 }
             }
@@ -229,6 +338,44 @@ fun GeckoBrowserPane(
                 )
             }
 
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                val uri = request.uri.orEmpty()
+                val lower = uri.lowercase()
+                if (lower.startsWith("http://") ||
+                    lower.startsWith("https://") ||
+                    lower.startsWith("about:") ||
+                    lower.startsWith("data:") ||
+                    lower.startsWith("blob:")
+                ) {
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
+                // Handle external schemes like tel:, mailto:, sms:
+                if (lower.startsWith("tel:") || lower.startsWith("mailto:") || lower.startsWith("sms:")) {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                        context.startActivity(intent)
+                    }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return GeckoResult.fromValue(AllowOrDeny.DENY)
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                // Keep target="_blank" links and popups inside the active Firefox Gecko tab
+                if (uri.startsWith("http://", ignoreCase = true) ||
+                    uri.startsWith("https://", ignoreCase = true)
+                ) {
+                    session.loadUri(uri)
+                }
+                return null
+            }
+
             override fun onLoadError(
                 session: GeckoSession,
                 uri: String?,
@@ -239,6 +386,104 @@ fun GeckoBrowserPane(
                 return GeckoResult.fromValue(
                     "data:text/html;charset=utf-8,<html><body style=\"margin:0;background:$bgHex;\"></body></html>"
                 )
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.Alert(prompt, res)
+                return res
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.Confirm(prompt, res)
+                return res
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.TextInput(prompt, res)
+                return res
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.Choice(prompt, res)
+                return res
+            }
+
+            override fun onDateTimePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.DateTimePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                launchGeckoDateTimePicker(context, prompt, res)
+                return res
+            }
+
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.Auth(prompt, res)
+                return res
+            }
+
+            override fun onPopupPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.PopupPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                activePrompt = ActiveGeckoPrompt.Popup(prompt, res)
+                return res
+            }
+
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                pendingFileReq?.let { prev -> prev.result.completeSafe(prev.prompt.dismiss()) }
+                pendingFileReq = PendingGeckoFileRequest(prompt, res)
+                val mimeTypes = prompt.mimeTypes?.map { it.lowercase() }.orEmpty()
+                val imagesOnly = mimeTypes.isNotEmpty() && mimeTypes.all { it.startsWith("image/") }
+                val isMultiple = prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
+                runCatching {
+                    when {
+                        imagesOnly && !isMultiple -> {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                        isMultiple -> {
+                            val mime = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+                            multiFileLauncher.launch(mime)
+                        }
+                        else -> {
+                            val mime = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+                            singleFileLauncher.launch(mime)
+                        }
+                    }
+                }.onFailure {
+                    pendingFileReq = null
+                    res.completeSafe(prompt.dismiss())
+                }
+                return res
             }
         }
 
@@ -311,38 +556,42 @@ fun GeckoBrowserPane(
         if (!session.isOpen) {
             session.open(runtime)
         }
+        session.setActive(true)
+        session.setFocused(true)
         latestAttach(session)
         session.loadUri(initialUrl)
 
         onDispose {
+            pendingFileReq?.let { prev -> prev.result.completeSafe(prev.prompt.dismiss()) }
+            pendingFileReq = null
             pendingMedia?.callback?.let { runCatching { it.reject() } }
             pendingMedia = null
             pendingAndroidCallback?.reject()
             pendingAndroidCallback = null
+            runCatching { session.setActive(false) }
             latestDetach(session)
             runCatching { session.close() }
         }
     }
 
+    val bgColor = if (darkModeEnabled) AndroidColor.parseColor("#0B0F17") else AndroidColor.WHITE
     AndroidView(
         modifier = modifier
             .fillMaxSize()
             .testTag("jz_geckoview"),
         factory = { ctx ->
             GeckoView(ctx).apply {
-                setBackgroundColor(
-                    if (darkModeEnabled) AndroidColor.parseColor("#0B0F17")
-                    else AndroidColor.WHITE
-                )
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setBackgroundColor(bgColor)
+                coverUntilFirstPaint(bgColor)
                 setSession(session)
             }
         },
         update = { gv ->
-            gv.setBackgroundColor(
-                if (darkModeEnabled) AndroidColor.parseColor("#0B0F17")
-                else AndroidColor.WHITE
-            )
+            gv.setBackgroundColor(bgColor)
             if (gv.session !== session) {
+                gv.coverUntilFirstPaint(bgColor)
                 gv.setSession(session)
             }
         },
@@ -350,6 +599,91 @@ fun GeckoBrowserPane(
             runCatching { gv.releaseSession() }
         }
     )
+
+    GeckoPromptHost(
+        activePrompt = activePrompt,
+        onDismissed = { activePrompt = null }
+    )
+
+    contextMenuTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { contextMenuTarget = null },
+            title = {
+                Text(
+                    text = target.title ?: (target.linkUri ?: target.imageUri ?: "Options"),
+                    maxLines = 2
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (target.linkUri != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    contextMenuTarget = null
+                                    session.loadUri(target.linkUri)
+                                }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Open Link", style = MaterialTheme.typography.bodyLarge)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    contextMenuTarget = null
+                                    onCopyText("Link", target.linkUri)
+                                }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Copy Link Address", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                    if (target.imageUri != null) {
+                        if (target.linkUri != null) HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    contextMenuTarget = null
+                                    session.loadUri(target.imageUri)
+                                }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("View Image", style = MaterialTheme.typography.bodyLarge)
+                        }
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    contextMenuTarget = null
+                                    onCopyText("Image URL", target.imageUri)
+                                }
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Copy Image Link", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { contextMenuTarget = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 
     if (showMediaDialog && pendingMedia != null) {
         val host = runCatching { Uri.parse(pendingMedia!!.uri).host }.getOrNull()

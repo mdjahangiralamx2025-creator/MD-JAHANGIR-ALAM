@@ -11,10 +11,13 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebRequestError
 
 /**
- * Manages the process-wide Mozilla GeckoRuntime singleton (real Firefox Gecko engine)
- * and provides safe helpers for session creation, mode switching, theme sync, and data clearing.
+ * Manages the process-wide Mozilla GeckoRuntime singleton (real Firefox 150 Gecko engine)
+ * and provides safe helpers for session creation, mode switching, font scaling, theme sync,
+ * and full storage clearing.
  */
 object GeckoEngineController {
+    const val ENGINE_LABEL = "Gecko 150"
+
     @Volatile
     private var runtimeInstance: GeckoRuntime? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -31,8 +34,15 @@ object GeckoEngineController {
         }
         val settings = GeckoRuntimeSettings.Builder()
             .javaScriptEnabled(true)
+            .webFontsEnabled(true)
+            .automaticFontSizeAdjustment(true)
+            .fontInflation(true)
+            .doubleTapZoomingEnabled(true)
+            .inputAutoZoomEnabled(true)
+            .aboutConfigEnabled(true)
+            .extensionsProcessEnabled(true)
+            .extensionsWebAPIEnabled(true)
             .consoleOutput(false)
-            .aboutConfigEnabled(false)
             .preferredColorScheme(
                 if (darkModeEnabled) GeckoRuntimeSettings.COLOR_SCHEME_DARK
                 else GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
@@ -43,6 +53,8 @@ object GeckoEngineController {
         }
     }
 
+    fun getRuntimeIfReady(): GeckoRuntime? = runtimeInstance
+
     fun applyThemeMode(runtime: GeckoRuntime?, darkModeEnabled: Boolean) {
         if (runtime == null) return
         runCatching {
@@ -52,12 +64,23 @@ object GeckoEngineController {
         }
     }
 
+    fun applyFontScale(runtime: GeckoRuntime?, zoomPercent: Int) {
+        if (runtime == null) return
+        val factor = (zoomPercent.coerceIn(50, 150) / 100f).coerceIn(0.60f, 1.50f)
+        runCatching {
+            runtime.settings.setAutomaticFontSizeAdjustment(false)
+            runtime.settings.setFontSizeFactor(factor)
+        }
+    }
+
     fun createSession(
         desktopMode: Boolean,
         customUserAgent: String? = null
     ): GeckoSession {
         val builder = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
+            .allowJavascript(true)
+            .useTrackingProtection(false)
             .userAgentMode(
                 if (desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                 else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
@@ -67,6 +90,7 @@ object GeckoEngineController {
                 else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
             )
             .displayMode(GeckoSessionSettings.DISPLAY_MODE_BROWSER)
+            .suspendMediaWhenInactive(false)
             .fullAccessibilityTree(false)
         val cleanCustomUa = customUserAgent?.trim().orEmpty()
         if (cleanCustomUa.isNotEmpty()) {
@@ -90,6 +114,13 @@ object GeckoEngineController {
                 else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
             val cleanCustomUa = customUserAgent?.trim().orEmpty()
             session.settings.userAgentOverride = cleanCustomUa.ifEmpty { null }
+        }
+    }
+
+    fun reloadBypassCache(session: GeckoSession?) {
+        if (session == null || !session.isOpen) return
+        runCatching {
+            session.reload(GeckoSession.LOAD_FLAGS_BYPASS_CACHE)
         }
     }
 

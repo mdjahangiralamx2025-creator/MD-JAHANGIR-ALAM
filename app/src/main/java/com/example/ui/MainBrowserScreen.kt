@@ -401,6 +401,7 @@ fun MainBrowserScreen(
                             GeckoBrowserPane(
                                 initialUrl = uiState.currentUrl,
                                 desktopMode = uiState.desktopMode,
+                                zoomPercent = uiState.zoomPercent,
                                 customUserAgent = if (uiState.selectedDevice.isCustom) uiState.customUserAgent else null,
                                 darkModeEnabled = uiState.darkModeEnabled,
                                 onAttachSession = viewModel::attachGeckoSession,
@@ -417,6 +418,12 @@ fun MainBrowserScreen(
                                     )
                                 },
                                 onPageError = { msg -> viewModel.reportPageError(msg) },
+                                onCrashRecover = { viewModel.recoverFromRendererCrash() },
+                                onFullscreenChange = { isFs -> viewModel.toggleToolsHidden(isFs) },
+                                onCopyText = { label, text ->
+                                    viewModel.copyToClipboard(label, text)
+                                    viewModel.showTopStatus("$label Copied")
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -1302,7 +1309,7 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
-                        val engineTag = if (uiState.isGeckoEngine) "Gecko" else "Chromium"
+                        val engineTag = if (uiState.isGeckoEngine) com.example.engine.GeckoEngineController.ENGINE_LABEL else "Chromium"
                         val engineColor = if (uiState.isGeckoEngine) Color(0xFFFF7139) else CyanPrimary
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
