@@ -397,38 +397,7 @@ fun MainBrowserScreen(
                         .fillMaxWidth()
                         .background(ObsidianBg)
                 ) {
-                    key(uiState.webViewEpoch, uiState.isGeckoEngine) {
-                        if (uiState.isGeckoEngine) {
-                            GeckoBrowserPane(
-                                sessionEpoch = uiState.webViewEpoch,
-                                initialUrl = uiState.currentUrl,
-                                desktopMode = uiState.desktopMode,
-                                zoomPercent = uiState.zoomPercent,
-                                customUserAgent = if (uiState.selectedDevice.isCustom) uiState.customUserAgent else null,
-                                darkModeEnabled = uiState.darkModeEnabled,
-                                onAttachSession = viewModel::attachGeckoSession,
-                                onDetachSession = viewModel::detachGeckoSession,
-                                onNavigationUpdate = { url, title, progress, isLoading, canBack, canFwd, clearErr ->
-                                    viewModel.updateWebNavigationState(
-                                        url = url,
-                                        title = title,
-                                        progress = progress,
-                                        isLoading = isLoading,
-                                        canGoBack = canBack,
-                                        canGoForward = canFwd,
-                                        clearError = clearErr
-                                    )
-                                },
-                                onPageError = { msg -> viewModel.reportPageError(msg) },
-                                onCrashRecover = { viewModel.recoverFromRendererCrash() },
-                                onFullscreenChange = { isFs -> viewModel.toggleToolsHidden(isFs) },
-                                onCopyText = { label, text ->
-                                    viewModel.copyToClipboard(label, text)
-                                    viewModel.showTopStatus("$label Copied")
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
+                    key(uiState.webViewEpoch) {
                         AndroidView(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -872,7 +841,6 @@ fun MainBrowserScreen(
                                 view.destroy()
                             }
                         )
-                        }
                     }
 
                     if (uiState.isLoading) {
@@ -1313,8 +1281,8 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
-                        val engineTag = if (uiState.isGeckoEngine) com.example.engine.GeckoEngineController.ENGINE_LABEL else "Chromium"
-                        val engineColor = if (uiState.isGeckoEngine) Color(0xFFFF7139) else CyanPrimary
+                        val engineTag = "Chromium"
+                        val engineColor = CyanPrimary
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
                             uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"

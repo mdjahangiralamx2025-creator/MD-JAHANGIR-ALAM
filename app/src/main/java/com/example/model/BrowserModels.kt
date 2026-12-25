@@ -100,9 +100,9 @@ object DeviceProfileCatalog {
     private const val EDGE_DESKTOP_WIN =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
 
-    // Single real browser engine: Mozilla Firefox (Gecko 150)
+    // Lightweight built-in Chromium WebView engine profile
     val browsers: List<BrowserBrand> = listOf(
-        BrowserBrand("firefox", "Firefox", "Firefox", R.drawable.ic_browser_firefox, FIREFOX_DESKTOP_WIN, "")
+        BrowserBrand("chrome", "Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, "")
     )
 
     // Top 10 flagship real phone & tablet models with real logos, model codes & OS versions

@@ -14,13 +14,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.JzRepository
 import com.example.engine.CookieSnapshot
-import com.example.engine.GeckoCookieBridge
-import com.example.engine.GeckoEngineController
 import com.example.engine.ProxyCheckResult
 import com.example.engine.ProxyNetworkEngine
 import com.example.engine.TwoFactorKeyExtractor
 import com.example.engine.WebViewPrivacyController
-import org.mozilla.geckoview.GeckoSession
 import com.example.model.CookieInputParser
 import com.example.model.CookieSiteTarget
 import com.example.model.DeviceProfile
@@ -74,9 +71,9 @@ data class BrowserUiState(
     val autoRotateProxyOnDelete: Boolean = false,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val selectedBrowserId: String = "firefox",
+    val selectedBrowserId: String = "chrome",
     val selectedPhoneId: String = "s25_ultra",
-    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("firefox", "s25_ultra"),
+    val selectedDevice: DeviceProfile = DeviceProfileCatalog.buildProfile("chrome", "s25_ultra"),
     val customUserAgent: String = "",
     val virtualIdentity: VirtualIdentity = IdentityGenerator.randomVirtualIdentity(),
     val sessionNumber: Int = 1,
@@ -85,10 +82,7 @@ data class BrowserUiState(
     val activeCookiePreview: CookieSnapshot? = null,
     val showStartupTelegramNotice: Boolean = true,
     val darkModeEnabled: Boolean = true
-) {
-    val isGeckoEngine: Boolean
-        get() = true
-}
+)
 
 sealed interface BrowserEffect {
     data class ShowTopStatus(val text: String) : BrowserEffect
@@ -204,7 +198,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private var webViewRef: WebView? = null
-    private var geckoSessionRef: GeckoSession? = null
     private var hasRedirectedThisSession = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkSignature: String = ""
@@ -216,9 +209,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastSilentIpCheckAtMs: Long = 0L
 
     init {
-        GeckoCookieBridge.setCopyBridgeListener { raw ->
-            copyFromWebBridge(raw)
-        }
         viewModelScope.launch {
             val persisted = repository.settingsFlow.first()
             val savedProxy = persisted.proxies.firstOrNull { it.id == persisted.activeProxyId }
@@ -392,7 +382,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun attachWebView(webView: WebView) {
-        geckoSessionRef = null
         webViewRef = webView
         webView.setNetworkAvailable(true)
         val state = uiState.value
@@ -406,23 +395,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = state.nativeStealthMode,
             proxyEnabled = state.proxyEnabled
         )
-    }
-
-    fun attachGeckoSession(session: GeckoSession) {
-        webViewRef = null
-        geckoSessionRef = session
-        val state = uiState.value
-        GeckoEngineController.applySessionMode(
-            session = session,
-            desktopMode = state.desktopMode,
-            customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
-        )
-    }
-
-    fun detachGeckoSession(session: GeckoSession) {
-        if (geckoSessionRef === session) {
-            geckoSessionRef = null
-        }
     }
 
     private fun syncWarmWebViewConfig(
@@ -472,35 +444,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         desktopZoomPercent: Int = uiState.value.desktopZoomPercent,
         mobileZoomPercent: Int = uiState.value.mobileZoomPercent
     ) {
-        val gs = geckoSessionRef
-        if (GeckoEngineController.isGeckoBrowser(profile.browserId)) {
-            val urlToLoad = targetUrl ?: uiState.value.currentUrl
-            _transient.update {
-                it.copy(
-                    currentUrl = urlToLoad,
-                    pageError = null,
-                    isSlowLoading = false,
-                    loadProgress = 12,
-                    isLoading = true
-                )
-            }
-            if (gs != null && gs.isOpen) {
-                GeckoEngineController.applySessionMode(
-                    session = gs,
-                    desktopMode = desktopMode,
-                    customUserAgent = if (profile.isCustom) profile.mobileUserAgent else null
-                )
-                restartLoadingWatchdog()
-                runCatching {
-                    gs.stop()
-                    gs.loadUri(normalizeUrl(urlToLoad))
-                }
-            } else {
-                _transient.update { it.copy(webViewEpoch = it.webViewEpoch + 1) }
-            }
-            return
-        }
-
         val wv = webViewRef
         if (wv == null) {
             _transient.update {
@@ -559,35 +502,14 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onWebViewResumed() {
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            runCatching {
-                gs.setPriorityHint(GeckoSession.PRIORITY_HIGH)
-                gs.setActive(true)
-                gs.setFocused(true)
-            }
-            refreshExitIpSilently(delayMs = 400L)
-            return
-        }
         val wv = webViewRef ?: return
         runCatching {
             wv.onResume()
             wv.resumeTimers()
             wv.setNetworkAvailable(true)
         }
-        val state = uiState.value
         refreshExitIpSilently(delayMs = 250L)
-        val now = System.currentTimeMillis()
-        if ((state.pageError != null || state.isSlowLoading) && (now - lastAutoReloadAtMs > 3_000L)) {
-            lastAutoReloadAtMs = now
-            viewModelScope.launch {
-                if (!state.proxyEnabled) {
-                    ProxyNetworkEngine.applyWebViewProxy(null, false)
-                }
-                delay(350L)
-                reloadFast()
-            }
-        }
+        // Never auto-reload on app minimize/return when page has no error so typed inputs stay intact.
     }
 
     fun onUrlInputChange(value: String) {
@@ -608,14 +530,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            runCatching {
-                gs.stop()
-                gs.loadUri(normalized)
-            }
-            return
-        }
         val wv = webViewRef
         if (wv != null) {
             WebViewPrivacyController.syncViewportForUrl(
@@ -736,11 +650,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goBack() {
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            if (uiState.value.canGoBack) runCatching { gs.goBack() }
-            return
-        }
         val wv = webViewRef
         if (wv != null) {
             if (wv.canGoBack()) wv.goBack()
@@ -750,11 +659,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goForward() {
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            if (uiState.value.canGoForward) runCatching { gs.goForward() }
-            return
-        }
         val wv = webViewRef
         if (wv != null) {
             if (wv.canGoForward()) wv.goForward()
@@ -785,15 +689,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val minAllowed = if (state.desktopMode) WebViewPrivacyController.MIN_ZOOM_PERCENT else 50
         val next = rawPercent.coerceIn(minAllowed, WebViewPrivacyController.MAX_ZOOM_PERCENT)
         val wv = webViewRef
-        if (state.isGeckoEngine) {
-            GeckoEngineController.applyFontScale(GeckoEngineController.getRuntimeIfReady(), next)
-            viewModelScope.launch {
-                if (state.desktopMode) repository.setDesktopZoomPercent(next)
-                else repository.setMobileZoomPercent(next)
-            }
-            _effects.tryEmit(BrowserEffect.ShowTopStatus("Firefox Zoom: $next%"))
-            return
-        }
         if (state.desktopMode) {
             if (wv != null) {
                 WebViewPrivacyController.syncViewportForUrl(
@@ -840,15 +735,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            runCatching {
-                gs.stop()
-                gs.purgeHistory()
-                gs.loadUri(URL_IG_HOME)
-            }
-            return
-        }
         if (wv != null) {
             wv.setNetworkAvailable(true)
             wv.stopLoading()
@@ -871,11 +757,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         restartLoadingWatchdog()
-        val gs = geckoSessionRef
-        if (uiState.value.isGeckoEngine && gs != null && gs.isOpen) {
-            GeckoEngineController.reloadBypassCache(gs)
-            return
-        }
         if (wv != null) {
             wv.setNetworkAvailable(true)
             wv.stopLoading()
@@ -919,45 +800,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 isLoading = reloadAfter
             )
         }
-        if (state.isGeckoEngine) {
-            GeckoEngineController.lastSavedSessionState = null
-            GeckoEngineController.clearAllSessionData(
-                context = getApplication(),
-                darkModeEnabled = state.darkModeEnabled
-            ) {
-                if (reloadAfter) {
-                    val activeGs = geckoSessionRef
-                    if (activeGs != null && activeGs.isOpen) {
-                        GeckoEngineController.applySessionMode(
-                            session = activeGs,
-                            desktopMode = state.desktopMode,
-                            customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
-                        )
-                        runCatching {
-                            activeGs.stop()
-                            activeGs.loadUri(cleanTarget)
-                        }
-                        restartLoadingWatchdog()
-                    } else {
-                        _transient.update {
-                            it.copy(
-                                currentUrl = cleanTarget,
-                                urlInput = "",
-                                pageError = null,
-                                isSlowLoading = false,
-                                loadProgress = 12,
-                                isLoading = true,
-                                webViewEpoch = it.webViewEpoch + 1
-                            )
-                        }
-                        restartLoadingWatchdog()
-                    }
-                    refreshExitIpSilently(delayMs = 800L)
-                }
-            }
-            return
-        }
-
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             if (reloadAfter) {
                 val shouldRotateProxy = state.autoRotateProxyOnDelete &&
@@ -1012,21 +854,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun copyFacebookUid() {
-        if (uiState.value.isGeckoEngine) {
-            GeckoCookieBridge.extractFacebookUid(
-                context = getApplication(),
-                darkModeEnabled = uiState.value.darkModeEnabled,
-                currentUrl = uiState.value.currentUrl
-            ) { uid ->
-                if (uid.isNotBlank() && uid != "0") {
-                    copyToClipboard("Facebook UID", uid)
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("FB UID Copied: $uid"))
-                } else {
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("No Facebook UID yet (login FB first)"))
-                }
-            }
-            return
-        }
         val cookieUid = WebViewPrivacyController.extractFacebookUid(uiState.value.currentUrl)
         if (cookieUid.isNotBlank()) {
             copyToClipboard("Facebook UID", cookieUid)
@@ -1070,28 +897,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun copyActiveCookies() {
-        if (uiState.value.isGeckoEngine) {
-            GeckoCookieBridge.readActiveCookies(
-                context = getApplication(),
-                darkModeEnabled = uiState.value.darkModeEnabled,
-                currentUrl = uiState.value.currentUrl
-            ) { snap ->
-                _transient.update { it.copy(activeCookiePreview = snap) }
-                if (snap.rawCookieHeader.isNotBlank()) {
-                    copyToClipboard("JZ PRO Firefox Cookies", snap.rawCookieHeader)
-                    val msg = when {
-                        snap.platformHint == "Facebook" && snap.dsUserId.isNotBlank() ->
-                            "FB Cookies Copied (UID: ${snap.dsUserId})"
-                        snap.hasSessionId -> "${snap.platformHint} Live Cookies Copied (${snap.cookieCount})"
-                        else -> "${snap.platformHint} Cookies Copied (${snap.cookieCount})"
-                    }
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus(msg))
-                } else {
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("No cookies found on this site yet"))
-                }
-            }
-            return
-        }
         val snap = WebViewPrivacyController.readActiveCookies(uiState.value.currentUrl)
         _transient.update { it.copy(activeCookiePreview = snap) }
         if (snap.rawCookieHeader.isNotBlank()) {
@@ -1136,26 +941,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleDesktopMode() {
         val state = uiState.value
         val next = !state.desktopMode
-        if (state.isGeckoEngine) {
-            val gs = geckoSessionRef
-            if (gs != null && gs.isOpen) {
-                GeckoEngineController.applySessionMode(
-                    session = gs,
-                    desktopMode = next,
-                    customUserAgent = if (state.selectedDevice.isCustom) state.customUserAgent else null
-                )
-                GeckoEngineController.reloadBypassCache(gs)
-            }
-            viewModelScope.launch {
-                repository.setDesktopMode(next)
-            }
-            _effects.tryEmit(
-                BrowserEffect.ShowTopStatus(
-                    if (next) "Firefox Desktop Site ON" else "Firefox Mobile Site ON"
-                )
-            )
-            return
-        }
         reloadCurrentOrLoad(
             targetUrl = null,
             desktopMode = next,
@@ -1186,9 +971,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectBrowser(browserId: String, customUa: String? = null) {
         val state = uiState.value
-        val wasGecko = state.isGeckoEngine
-        val willBeGecko = GeckoEngineController.isGeckoBrowser(browserId)
-        val engineChanged = wasGecko != willBeGecko
         val effectiveCustomUa = customUa?.trim() ?: state.customUserAgent
         val profile = DeviceProfileCatalog.buildProfile(
             browserId = browserId,
@@ -1196,38 +978,21 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             customUa = effectiveCustomUa
         )
         val rotatedIdentity = IdentityGenerator.randomVirtualIdentity(profile.id)
-        if (engineChanged) {
-            webViewRef = null
-            geckoSessionRef = null
-            _transient.update {
-                it.copy(
-                    virtualIdentity = rotatedIdentity,
-                    pageError = null,
-                    isSlowLoading = false,
-                    canGoBack = false,
-                    canGoForward = false,
-                    loadProgress = 12,
-                    isLoading = true,
-                    webViewEpoch = it.webViewEpoch + 1
-                )
-            }
-        } else {
-            _transient.update {
-                it.copy(
-                    virtualIdentity = rotatedIdentity,
-                    pageError = null
-                )
-            }
-            reloadCurrentOrLoad(
-                targetUrl = null,
-                profile = profile,
-                identity = rotatedIdentity,
-                nativeStealthMode = false
+        _transient.update {
+            it.copy(
+                virtualIdentity = rotatedIdentity,
+                pageError = null
             )
         }
+        reloadCurrentOrLoad(
+            targetUrl = null,
+            profile = profile,
+            identity = rotatedIdentity,
+            nativeStealthMode = false
+        )
         val statusMsg = when {
-            profile.isCustom -> "Custom User-Agent Applied (Gecko 150)"
-            else -> "Firefox (Real Gecko 150 Engine)"
+            profile.isCustom -> "Custom User-Agent Applied"
+            else -> "${profile.name} Applied"
         }
         _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         viewModelScope.launch {
@@ -1238,7 +1003,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectPhone(phoneId: String) {
         val state = uiState.value
-        val browserId = if (state.selectedBrowserId == "custom") "firefox" else state.selectedBrowserId
+        val browserId = if (state.selectedBrowserId == "custom") "chrome" else state.selectedBrowserId
         val profile = DeviceProfileCatalog.buildProfile(
             browserId = browserId,
             phoneId = phoneId,
@@ -1316,7 +1081,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         webViewRef?.let { wv ->
             WebViewPrivacyController.applyThemeMode(wv, next)
         }
-        GeckoEngineController.applyThemeMode(GeckoEngineController.getRuntimeIfReady(), next)
         viewModelScope.launch {
             repository.setDarkMode(next)
         }
@@ -1632,56 +1396,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         hasRedirectedThisSession = false
         val wv = webViewRef
         val currentUrlSnapshot = uiState.value.currentUrl
-        if (uiState.value.isGeckoEngine) {
-            val effectiveTarget = if (targetSite == CookieSiteTarget.AUTO) parsed.detectedTarget else targetSite
-            val (landingUrl, domain) = when (effectiveTarget) {
-                CookieSiteTarget.FACEBOOK -> "https://m.facebook.com/" to "facebook.com"
-                CookieSiteTarget.INSTAGRAM -> "https://www.instagram.com/" to "instagram.com"
-                CookieSiteTarget.CURRENT_SITE, CookieSiteTarget.AUTO -> {
-                    val host = parsed.customDomain?.takeIf { it.isNotBlank() }
-                        ?: runCatching { Uri.parse(currentUrlSnapshot).host?.removePrefix("www.") }.getOrNull()
-                        ?: "instagram.com"
-                    "https://$host/" to host
-                }
-            }
-            GeckoEngineController.clearAllSessionData(
-                context = getApplication(),
-                darkModeEnabled = uiState.value.darkModeEnabled
-            ) {
-                GeckoCookieBridge.importCookies(
-                    context = getApplication(),
-                    darkModeEnabled = uiState.value.darkModeEnabled,
-                    targetUrl = landingUrl,
-                    domain = domain,
-                    cookieMap = parsed.cookieMap
-                ) { importedCount ->
-                    val activeGs = geckoSessionRef
-                    _transient.update {
-                        it.copy(
-                            currentUrl = landingUrl,
-                            urlInput = "",
-                            pageError = null,
-                            isSlowLoading = false,
-                            loadProgress = 12,
-                            isLoading = true,
-                            webViewEpoch = if (activeGs == null || !activeGs.isOpen) it.webViewEpoch + 1 else it.webViewEpoch
-                        )
-                    }
-                    if (activeGs != null && activeGs.isOpen) {
-                        runCatching {
-                            activeGs.stop()
-                            activeGs.loadUri(landingUrl)
-                        }
-                    }
-                    restartLoadingWatchdog()
-                    val hostLabel = runCatching { Uri.parse(landingUrl).host?.removePrefix("www.") }.getOrNull()
-                        ?: "Site"
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("Firefox Cookies Applied ($importedCount) • $hostLabel"))
-                    onSuccess()
-                }
-            }
-            return
-        }
         WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
             WebViewPrivacyController.injectCookiesUniversal(
                 parsed = parsed,
@@ -1724,21 +1438,6 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun extractAndCopyTwoFactorKey() {
-        if (uiState.value.isGeckoEngine) {
-            GeckoCookieBridge.extractTwoFactorKey(
-                context = getApplication(),
-                darkModeEnabled = uiState.value.darkModeEnabled
-            ) { rawKey ->
-                val cleaned = TwoFactorKeyExtractor.cleanKeyCandidate(rawKey)
-                if (cleaned.isNotEmpty()) {
-                    copyToClipboard("2FA Secret Key", cleaned)
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA Copied: $cleaned"))
-                } else {
-                    _effects.tryEmit(BrowserEffect.ShowTopStatus("2FA key not visible"))
-                }
-            }
-            return
-        }
         val wv = webViewRef ?: return
         wv.evaluateJavascript(TwoFactorKeyExtractor.JS_EXTRACT_2FA_KEY) { rawResult ->
             val raw = rawResult?.trim()?.removeSurrounding("\"").orEmpty()

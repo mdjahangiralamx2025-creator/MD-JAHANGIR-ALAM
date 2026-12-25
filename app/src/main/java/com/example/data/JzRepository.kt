@@ -28,8 +28,8 @@ data class PersistedSettings(
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,
-    val selectedBrowserId: String = "firefox",
-    val selectedPhoneId: String = "s24_ultra",
+    val selectedBrowserId: String = "chrome",
+    val selectedPhoneId: String = "s25_ultra",
     val customUserAgent: String = "",
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
@@ -84,7 +84,7 @@ class JzRepository(private val context: Context) {
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
-            selectedBrowserId = "firefox",
+            selectedBrowserId = "chrome",
             selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID]?.takeIf { id ->
                 id in setOf(
                     "s25_ultra", "s24_ultra", "iphone_16_pro_max", "iphone_15_pro",

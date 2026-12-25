@@ -931,10 +931,10 @@ fun DeviceAndIdentitySheet(
             Surface(
                 color = SurfaceElevated,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, Color(0xFFFF7139).copy(alpha = 0.7f)),
+                border = BorderStroke(1.2.dp, CyanPrimary.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("browser_engine_card_firefox")
+                    .testTag("browser_engine_card_chromium")
             ) {
                 Row(
                     modifier = Modifier
@@ -956,21 +956,21 @@ fun DeviceAndIdentitySheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Real Mozilla Firefox Engine",
+                            text = "Fast Lightweight WebView Engine",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     }
                     Surface(
-                        color = Color(0xFFFF7139).copy(alpha = 0.18f),
+                        color = CyanPrimary.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(0.8.dp, Color(0xFFFF7139).copy(alpha = 0.75f))
+                        border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
                     ) {
                         Text(
-                            text = com.example.engine.GeckoEngineController.ENGINE_LABEL,
+                            text = "Chromium",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFF7139),
+                            color = CyanPrimary,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -1421,20 +1421,19 @@ fun QuickSetBrowserDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            val isGecko = brand.id == "firefox"
                             Surface(
-                                color = Color(0xFFFF7139).copy(alpha = 0.16f),
+                                color = CyanPrimary.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(6.dp),
                                 border = BorderStroke(
                                     0.8.dp,
-                                    Color(0xFFFF7139).copy(alpha = 0.65f)
+                                    CyanPrimary.copy(alpha = 0.65f)
                                 )
                             ) {
                                 Text(
-                                    text = if (isGecko) com.example.engine.GeckoEngineController.ENGINE_LABEL else "Firefox",
+                                    text = "Chromium",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFF7139),
+                                    color = CyanPrimary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }

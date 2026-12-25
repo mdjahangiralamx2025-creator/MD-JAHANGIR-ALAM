@@ -121,11 +121,11 @@ object WebViewPrivacyController {
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.loadsImagesAutomatically = true
+        val useDefaultDesktopFit = useDesktopScale && clampedDesktopZoom == 100
         settings.useWideViewPort = true
-        // Strictly lock zoom to the user's selected percentage (no pinch/double-tap resizing)
-        settings.loadWithOverviewMode = false
-        settings.setSupportZoom(false)
-        settings.builtInZoomControls = false
+        settings.loadWithOverviewMode = useDefaultDesktopFit
+        settings.setSupportZoom(useDesktopScale)
+        settings.builtInZoomControls = useDesktopScale
         settings.displayZoomControls = false
         settings.textZoom = if (useDesktopScale) 100 else clampedMobileZoom
         settings.setGeolocationEnabled(false)
@@ -144,7 +144,7 @@ object WebViewPrivacyController {
             }
         }
 
-        webView.setInitialScale(if (useDesktopScale) clampedDesktopZoom else 0)
+        webView.setInitialScale(if (useDesktopScale && !useDefaultDesktopFit) clampedDesktopZoom else 0)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -808,12 +808,13 @@ object WebViewPrivacyController {
         val useDesktopScale = desktopMode && !isAccountsCenter
         val clampedDesktopZoom = desktopZoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
         val clampedMobileZoom = mobileZoomPercent.coerceIn(50, MAX_ZOOM_PERCENT)
-        webView.settings.loadWithOverviewMode = false
-        webView.settings.setSupportZoom(false)
-        webView.settings.builtInZoomControls = false
+        val useDefaultDesktopFit = useDesktopScale && clampedDesktopZoom == 100
+        webView.settings.loadWithOverviewMode = useDefaultDesktopFit
+        webView.settings.setSupportZoom(useDesktopScale)
+        webView.settings.builtInZoomControls = useDesktopScale
         webView.settings.displayZoomControls = false
         webView.settings.textZoom = if (useDesktopScale) 100 else clampedMobileZoom
-        webView.setInitialScale(if (useDesktopScale) clampedDesktopZoom else 0)
+        webView.setInitialScale(if (useDesktopScale && !useDefaultDesktopFit) clampedDesktopZoom else 0)
         webView.evaluateJavascript(
             buildViewportZoomJs(desktopMode, url, clampedDesktopZoom),
             null
@@ -828,10 +829,13 @@ object WebViewPrivacyController {
         val useMobileResponsive = !desktopMode || isAccountsCenterUrl(url)
         val clampedZoom = zoomPercent.coerceIn(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT)
         val scaleStr = String.format(Locale.US, "%.2f", clampedZoom / 100.0)
-        val content = if (useMobileResponsive) {
-            "width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
-        } else {
-            "width=720, initial-scale=$scaleStr, minimum-scale=$scaleStr, maximum-scale=$scaleStr, user-scalable=no"
+        val content = when {
+            useMobileResponsive ->
+                "width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no"
+            clampedZoom == 100 ->
+                "width=1024, initial-scale=1.0, minimum-scale=0.30, maximum-scale=3.0, user-scalable=yes"
+            else ->
+                "width=720, initial-scale=$scaleStr, minimum-scale=$scaleStr, maximum-scale=$scaleStr, user-scalable=no"
         }
         val resetScroll = if (useMobileResponsive) "try{window.scrollTo(0,0);}catch(e){}" else ""
         return """

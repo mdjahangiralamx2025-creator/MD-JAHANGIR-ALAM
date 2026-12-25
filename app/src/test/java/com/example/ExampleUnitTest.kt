@@ -21,19 +21,19 @@ class ExampleUnitTest {
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
     assertEquals(1, DeviceProfileCatalog.browsers.size)
     assertEquals(
-      setOf("firefox"),
+      setOf("chrome"),
       DeviceProfileCatalog.browsers.map { it.id }.toSet()
     )
     assertEquals(10, DeviceProfileCatalog.phones.size)
-    val profile = DeviceProfileCatalog.buildProfile("firefox", "s25_ultra")
-    assertEquals("Firefox • Galaxy S25 Ultra", profile.name)
-    assertTrue(profile.mobileUserAgent.contains("Firefox/"))
+    val profile = DeviceProfileCatalog.buildProfile("chrome", "s25_ultra")
+    assertEquals("Chrome • Galaxy S25 Ultra", profile.name)
+    assertTrue(profile.mobileUserAgent.contains("Chrome/"))
 
-    val iphone = DeviceProfileCatalog.buildProfile("firefox", "iphone_16_pro_max")
+    val iphone = DeviceProfileCatalog.buildProfile("chrome", "iphone_16_pro_max")
     assertEquals("iPhone", iphone.platform)
     assertTrue(iphone.mobileUserAgent.contains("iPhone;"))
 
-    val ipad = DeviceProfileCatalog.buildProfile("firefox", "ipad_pro_m4")
+    val ipad = DeviceProfileCatalog.buildProfile("chrome", "ipad_pro_m4")
     assertEquals("iPad", ipad.platform)
     assertTrue(ipad.mobileUserAgent.contains("iPad;"))
   }
