@@ -927,13 +927,13 @@ fun DeviceAndIdentitySheet(
             }
             HorizontalDivider(color = BorderSubtle)
 
-            // Dual Real Browser Engine Switcher at bottom of Settings
-            Text("Browser Engine (Tap to Switch)", style = MaterialTheme.typography.titleSmall)
+            // Dual Built-in Browser Switcher at bottom of Settings
+            Text("Browser", style = MaterialTheme.typography.titleSmall)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val isFirefoxSelected = uiState.selectedBrowserId == "firefox"
                 val isChromeSelected = !isFirefoxSelected && uiState.selectedBrowserId != "custom"
 
-                // Chrome (Chromium System WebView)
+                // Chrome
                 Surface(
                     color = if (isChromeSelected) CyanPrimary.copy(alpha = 0.10f) else SurfaceElevated,
                     shape = RoundedCornerShape(12.dp),
@@ -967,7 +967,7 @@ fun DeviceAndIdentitySheet(
                         )
                         Image(
                             painter = painterResource(R.drawable.ic_browser_chrome),
-                            contentDescription = "Chrome Chromium Engine",
+                            contentDescription = "Chrome",
                             modifier = Modifier.size(26.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -978,29 +978,31 @@ fun DeviceAndIdentitySheet(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Fast System Chromium WebView",
+                                text = "Built-in Browser",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
                         }
-                        Surface(
-                            color = CyanPrimary.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
-                        ) {
-                            Text(
-                                text = if (isChromeSelected) "Active" else "Chromium",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = CyanPrimary,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                        if (isChromeSelected) {
+                            Surface(
+                                color = CyanPrimary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyanPrimary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Original Firefox (Mozilla GeckoView 150)
+                // Firefox
                 Surface(
                     color = if (isFirefoxSelected) CoralAccent.copy(alpha = 0.10f) else SurfaceElevated,
                     shape = RoundedCornerShape(12.dp),
@@ -1034,35 +1036,37 @@ fun DeviceAndIdentitySheet(
                         )
                         Image(
                             painter = painterResource(R.drawable.ic_browser_firefox),
-                            contentDescription = "Firefox Gecko 150 Engine",
+                            contentDescription = "Firefox",
                             modifier = Modifier.size(26.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Firefox (Original)",
+                                text = "Firefox",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Real Mozilla GeckoView 150 Engine",
+                                text = "Built-in Browser",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
                         }
-                        Surface(
-                            color = CoralAccent.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.8.dp, CoralAccent.copy(alpha = 0.7f))
-                        ) {
-                            Text(
-                                text = if (isFirefoxSelected) "Active" else "Gecko 150",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = CoralAccent,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                        if (isFirefoxSelected) {
+                            Surface(
+                                color = CoralAccent.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, CoralAccent.copy(alpha = 0.7f))
+                            ) {
+                                Text(
+                                    text = "Active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CoralAccent,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1511,23 +1515,24 @@ fun QuickSetBrowserDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            val isBrandGecko = brand.id == "firefox"
-                            val brandBadgeColor = if (isBrandGecko) CoralAccent else CyanPrimary
-                            Surface(
-                                color = brandBadgeColor.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    brandBadgeColor.copy(alpha = 0.65f)
-                                )
-                            ) {
-                                Text(
-                                    text = if (isBrandGecko) "Gecko 150" else "Chromium",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = brandBadgeColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                            if (isSelected) {
+                                val brandBadgeColor = if (brand.id == "firefox") CoralAccent else CyanPrimary
+                                Surface(
+                                    color = brandBadgeColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        brandBadgeColor.copy(alpha = 0.65f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Active",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = brandBadgeColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }

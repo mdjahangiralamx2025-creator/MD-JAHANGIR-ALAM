@@ -23,7 +23,7 @@ data class PersistedSettings(
     val activeProxyId: String? = null,
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
-    val desktopZoomPercent: Int = 100,
+    val desktopZoomPercent: Int = 60,
     val mobileZoomPercent: Int = 100,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
@@ -63,16 +63,20 @@ class JzRepository(private val context: Context) {
         val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
         val GECKO_DEFAULT_V1_MIGRATED = booleanPreferencesKey("gecko_default_v1_migrated")
         val ZOOM_DEFAULT_100_MIGRATED = booleanPreferencesKey("zoom_default_100_migrated")
+        val ZOOM_DEFAULT_60_MIGRATED = booleanPreferencesKey("zoom_default_60_migrated")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
         val rawDesktopZoom = prefs[Keys.DESKTOP_ZOOM_PERCENT]
-        val zoomMigrated = prefs[Keys.ZOOM_DEFAULT_100_MIGRATED] == true
+        val zoom60Migrated = prefs[Keys.ZOOM_DEFAULT_60_MIGRATED] == true
         val effectiveDesktopZoom = when {
-            rawDesktopZoom == null -> 100
-            !zoomMigrated && rawDesktopZoom == 50 -> 100
+            rawDesktopZoom == null -> 60
+            !zoom60Migrated && (rawDesktopZoom == 100 || rawDesktopZoom == 50) -> 60
             else -> rawDesktopZoom.coerceIn(30, 150)
         }
+        val savedBrowser = prefs[Keys.SELECTED_BROWSER_ID]?.takeIf { id ->
+            id == "chrome" || id == "firefox" || id == "custom"
+        } ?: "chrome"
         PersistedSettings(
             homeUrl = prefs[Keys.HOME_URL] ?: "https://www.instagram.com/",
             proxies = decodeProxies(prefs[Keys.PROXIES_JSON]),
@@ -84,7 +88,7 @@ class JzRepository(private val context: Context) {
             fingerprintShield = prefs[Keys.FINGERPRINT_SHIELD] ?: true,
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
-            selectedBrowserId = "chrome",
+            selectedBrowserId = savedBrowser,
             selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID]?.takeIf { id ->
                 id in setOf(
                     "s25_ultra", "s24_ultra", "iphone_16_pro_max", "iphone_15_pro",
@@ -128,6 +132,7 @@ class JzRepository(private val context: Context) {
         context.jzDataStore.edit {
             it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150)
             it[Keys.ZOOM_DEFAULT_100_MIGRATED] = true
+            it[Keys.ZOOM_DEFAULT_60_MIGRATED] = true
         }
     }
 

@@ -1306,7 +1306,7 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
-                        val engineTag = if (uiState.isGeckoEngine) "Gecko 150" else "Chromium"
+                        val engineTag = if (uiState.isGeckoEngine) "Firefox" else "Chrome"
                         val engineColor = if (uiState.isGeckoEngine) CoralAccent else CyanPrimary
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"

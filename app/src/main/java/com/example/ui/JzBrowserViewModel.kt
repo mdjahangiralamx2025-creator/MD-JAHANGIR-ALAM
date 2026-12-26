@@ -1133,20 +1133,20 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageError = null
             )
         }
-        reloadCurrentOrLoad(
-            targetUrl = null,
-            profile = profile,
-            identity = rotatedIdentity,
-            nativeStealthMode = false
-        )
         val statusMsg = when {
             profile.isCustom -> "Custom User-Agent Applied"
             else -> "${profile.name} Applied"
         }
-        _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         viewModelScope.launch {
             repository.setNativeStealthMode(false)
             repository.setBrowserId(browserId, if (customUa != null) effectiveCustomUa else null)
+            reloadCurrentOrLoad(
+                targetUrl = null,
+                profile = profile,
+                identity = rotatedIdentity,
+                nativeStealthMode = false
+            )
+            _effects.tryEmit(BrowserEffect.ShowTopStatus(statusMsg))
         }
     }
 
