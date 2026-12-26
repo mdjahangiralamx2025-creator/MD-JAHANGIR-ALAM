@@ -560,8 +560,7 @@ fun DeviceAndIdentitySheet(
     onToggleAutoMacOnDelete: (Boolean) -> Unit,
     onToggleAutoMac10s: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
-    onSelectSession: (Int) -> Unit,
-    onOpenInBrave: () -> Unit = {}
+    onSelectSession: (Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customUaText by remember(uiState.customUserAgent) { mutableStateOf(uiState.customUserAgent) }
@@ -928,105 +927,143 @@ fun DeviceAndIdentitySheet(
             }
             HorizontalDivider(color = BorderSubtle)
 
-            // Built-in Browser Engine info placed at bottom of Settings
-            Text("Browser Engine", style = MaterialTheme.typography.titleSmall)
-            Surface(
-                color = SurfaceElevated,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, CyanPrimary.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("browser_engine_card_chromium")
-            ) {
-                Row(
+            // Dual Real Browser Engine Switcher at bottom of Settings
+            Text("Browser Engine (Tap to Switch)", style = MaterialTheme.typography.titleSmall)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isFirefoxSelected = uiState.selectedBrowserId == "firefox"
+                val isChromeSelected = !isFirefoxSelected && uiState.selectedBrowserId != "custom"
+
+                // Chrome (Chromium System WebView)
+                Surface(
+                    color = if (isChromeSelected) CyanPrimary.copy(alpha = 0.10f) else SurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        if (isChromeSelected) 1.5.dp else 1.dp,
+                        if (isChromeSelected) CyanPrimary else BorderSubtle
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .heightIn(min = 56.dp)
+                        .clickable {
+                            onSelectBrowser("chrome", null)
+                            onDismiss()
+                        }
+                        .testTag("browser_engine_card_chrome")
                 ) {
-                    Image(
-                        painter = painterResource(activeBrowser.logoRes),
-                        contentDescription = activeBrowser.name,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeBrowser.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Fast Lightweight WebView Engine",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Surface(
-                        color = CyanPrimary.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Chromium",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = CyanPrimary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        RadioButton(
+                            selected = isChromeSelected,
+                            onClick = {
+                                onSelectBrowser("chrome", null)
+                                onDismiss()
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = CyanPrimary)
                         )
+                        Image(
+                            painter = painterResource(R.drawable.ic_browser_chrome),
+                            contentDescription = "Chrome Chromium Engine",
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Chrome",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Fast System Chromium WebView",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Surface(
+                            color = CyanPrimary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = if (isChromeSelected) "Active" else "Chromium",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanPrimary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
-            }
-            Surface(
-                color = SurfaceElevated,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, CoralAccent.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("brave_custom_tab_card")
-            ) {
-                Row(
+
+                // Original Firefox (Mozilla GeckoView 150)
+                Surface(
+                    color = if (isFirefoxSelected) CoralAccent.copy(alpha = 0.10f) else SurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        if (isFirefoxSelected) 1.5.dp else 1.dp,
+                        if (isFirefoxSelected) CoralAccent else BorderSubtle
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_browser_brave),
-                        contentDescription = "Brave Browser",
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Brave Browser (Custom Tab)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Opens current site in real installed Brave",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Button(
-                        onClick = {
+                        .heightIn(min = 56.dp)
+                        .clickable {
+                            onSelectBrowser("firefox", null)
                             onDismiss()
-                            onOpenInBrave()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CoralAccent,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        }
+                        .testTag("browser_engine_card_firefox")
+                ) {
+                    Row(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("open_in_brave_btn")
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Open", maxLines = 1)
+                        RadioButton(
+                            selected = isFirefoxSelected,
+                            onClick = {
+                                onSelectBrowser("firefox", null)
+                                onDismiss()
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = CoralAccent)
+                        )
+                        Image(
+                            painter = painterResource(R.drawable.ic_browser_firefox),
+                            contentDescription = "Firefox Gecko 150 Engine",
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Firefox (Original)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Real Mozilla GeckoView 150 Engine",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Surface(
+                            color = CoralAccent.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(0.8.dp, CoralAccent.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = if (isFirefoxSelected) "Active" else "Gecko 150",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CoralAccent,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1474,19 +1511,21 @@ fun QuickSetBrowserDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            val isBrandGecko = brand.id == "firefox"
+                            val brandBadgeColor = if (isBrandGecko) CoralAccent else CyanPrimary
                             Surface(
-                                color = CyanPrimary.copy(alpha = 0.16f),
+                                color = brandBadgeColor.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(6.dp),
                                 border = BorderStroke(
                                     0.8.dp,
-                                    CyanPrimary.copy(alpha = 0.65f)
+                                    brandBadgeColor.copy(alpha = 0.65f)
                                 )
                             ) {
                                 Text(
-                                    text = "Chromium",
+                                    text = if (isBrandGecko) "Gecko 150" else "Chromium",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = CyanPrimary,
+                                    color = brandBadgeColor,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }

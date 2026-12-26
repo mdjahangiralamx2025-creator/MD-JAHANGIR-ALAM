@@ -198,9 +198,16 @@ fun MainBrowserScreen(
     var showCameraOriginDialog by remember { mutableStateOf(false) }
     val allowedCameraOrigins = remember { mutableStateOf(setOf<String>()) }
 
+    var pendingGeckoCameraCallbacks by remember { mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null) }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val geckoCbs = pendingGeckoCameraCallbacks
+        pendingGeckoCameraCallbacks = null
+        if (geckoCbs != null) {
+            if (granted) geckoCbs.first() else geckoCbs.second()
+        }
         val req = pendingCameraRequest
         pendingCameraRequest = null
         showCameraOriginDialog = false
@@ -344,11 +351,6 @@ fun MainBrowserScreen(
                             focusManager.clearFocus()
                             viewModel.navigateToInput(url)
                         },
-                        onOpenInBrave = {
-                            showQuickSitesMenu = false
-                            focusManager.clearFocus()
-                            viewModel.openUrlInBrave(context)
-                        },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenQuickBrowser = { showDeviceSheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
@@ -402,8 +404,26 @@ fun MainBrowserScreen(
                         .fillMaxWidth()
                         .background(ObsidianBg)
                 ) {
-                    key(uiState.webViewEpoch) {
-                        AndroidView(
+                    key(uiState.webViewEpoch, uiState.isGeckoEngine) {
+                        if (uiState.isGeckoEngine) {
+                            GeckoBrowserPane(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onRequestCameraPermission = { onGranted, onDenied ->
+                                    val hasCam = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasCam) {
+                                        onGranted()
+                                    } else {
+                                        pendingGeckoCameraCallbacks = onGranted to onDenied
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else AndroidView(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("jz_webview"),
@@ -1105,8 +1125,7 @@ fun MainBrowserScreen(
             onToggleAutoMacOnDelete = viewModel::toggleAutoMacOnDelete,
             onToggleAutoMac10s = viewModel::toggleAutoMac10s,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
-            onSelectSession = viewModel::switchSessionNumber,
-            onOpenInBrave = { viewModel.openUrlInBrave(context) }
+            onSelectSession = viewModel::switchSessionNumber
         )
     }
 
@@ -1196,7 +1215,6 @@ private fun TopBrowserDock(
     onUrlChange: (String) -> Unit,
     onGoUrl: () -> Unit,
     onSelectQuickSite: (String) -> Unit,
-    onOpenInBrave: () -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenQuickBrowser: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
@@ -1288,8 +1306,8 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
-                        val engineTag = "Chromium"
-                        val engineColor = CyanPrimary
+                        val engineTag = if (uiState.isGeckoEngine) "Gecko 150" else "Chromium"
+                        val engineColor = if (uiState.isGeckoEngine) CoralAccent else CyanPrimary
                         val modeLabel = when {
                             uiState.selectedDevice.isCustom -> "Custom UA"
                             uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"
@@ -1507,10 +1525,6 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Whoer IP & Fingerprint") },
                                     onClick = { onSelectQuickSite("https://whoer.net/") }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Open current page in Brave") },
-                                    onClick = onOpenInBrave
                                 )
                             }
                         }
