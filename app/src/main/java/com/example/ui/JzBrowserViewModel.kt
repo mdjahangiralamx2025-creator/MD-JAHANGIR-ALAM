@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Bundle
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1434,6 +1435,63 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             context.startActivity(intent)
         }.onFailure {
             _effects.tryEmit(BrowserEffect.ShowTopStatus("t.me/EasyIncomeJobs"))
+        }
+    }
+
+    fun openUrlInBrave(context: Context, rawUrl: String? = null) {
+        val candidate = rawUrl?.takeIf { it.isNotBlank() }
+            ?: uiState.value.currentUrl.takeIf {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+            ?: URL_IG_HOME
+        val targetUrl = if (candidate.startsWith("https://jzpro.local", ignoreCase = true)) {
+            URL_IG_HOME
+        } else {
+            normalizeUrl(candidate)
+        }
+        val uri = Uri.parse(targetUrl)
+        val bravePackage = "com.brave.browser"
+        val isBraveInstalled = runCatching {
+            context.packageManager.getPackageInfo(bravePackage, 0)
+            true
+        }.getOrDefault(false)
+
+        if (isBraveInstalled) {
+            val customTabIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage(bravePackage)
+                putExtras(
+                    Bundle().apply {
+                        putBinder("android.support.customtabs.extra.SESSION", null)
+                    }
+                )
+                putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF0B0F17.toInt())
+                putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+                putExtra("android.support.customtabs.extra.SHARE_MENU_ITEM", true)
+            }
+            runCatching {
+                context.startActivity(customTabIntent)
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("Opened in Brave"))
+            }.onFailure {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(bravePackage))
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("Opened in Brave"))
+                }.onFailure {
+                    _effects.tryEmit(BrowserEffect.ShowTopStatus("Could not launch Brave"))
+                }
+            }
+        } else {
+            _effects.tryEmit(BrowserEffect.ShowTopStatus("Brave not installed — opening Play Store"))
+            val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$bravePackage"))
+            val webFallback = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=$bravePackage")
+            )
+            runCatching {
+                context.startActivity(marketIntent)
+            }.onFailure {
+                runCatching { context.startActivity(webFallback) }
+            }
         }
     }
 

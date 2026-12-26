@@ -90,6 +90,7 @@ import com.example.model.ProxyScheme
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.BtnProxyOn
 import com.example.ui.theme.BtnSheet
+import com.example.ui.theme.CoralAccent
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldLive
@@ -559,7 +560,8 @@ fun DeviceAndIdentitySheet(
     onToggleAutoMacOnDelete: (Boolean) -> Unit,
     onToggleAutoMac10s: (Boolean) -> Unit,
     onToggleSoftwareRender: (Boolean) -> Unit,
-    onSelectSession: (Int) -> Unit
+    onSelectSession: (Int) -> Unit,
+    onOpenInBrave: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customUaText by remember(uiState.customUserAgent) { mutableStateOf(uiState.customUserAgent) }
@@ -974,6 +976,57 @@ fun DeviceAndIdentitySheet(
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    }
+                }
+            }
+            Surface(
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, CoralAccent.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("brave_custom_tab_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_browser_brave),
+                        contentDescription = "Brave Browser",
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Brave Browser (Custom Tab)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Opens current site in real installed Brave",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenInBrave()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CoralAccent,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_in_brave_btn")
+                    ) {
+                        Text("Open", maxLines = 1)
                     }
                 }
             }

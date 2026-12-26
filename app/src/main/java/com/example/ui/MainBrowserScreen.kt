@@ -344,6 +344,11 @@ fun MainBrowserScreen(
                             focusManager.clearFocus()
                             viewModel.navigateToInput(url)
                         },
+                        onOpenInBrave = {
+                            showQuickSitesMenu = false
+                            focusManager.clearFocus()
+                            viewModel.openUrlInBrave(context)
+                        },
                         onOpenProxySheet = { showProxySheet = true },
                         onOpenQuickBrowser = { showDeviceSheet = true },
                         onOpenDeviceSheet = { showDeviceSheet = true },
@@ -1100,7 +1105,8 @@ fun MainBrowserScreen(
             onToggleAutoMacOnDelete = viewModel::toggleAutoMacOnDelete,
             onToggleAutoMac10s = viewModel::toggleAutoMac10s,
             onToggleSoftwareRender = viewModel::toggleSoftwareRenderMode,
-            onSelectSession = viewModel::switchSessionNumber
+            onSelectSession = viewModel::switchSessionNumber,
+            onOpenInBrave = { viewModel.openUrlInBrave(context) }
         )
     }
 
@@ -1190,6 +1196,7 @@ private fun TopBrowserDock(
     onUrlChange: (String) -> Unit,
     onGoUrl: () -> Unit,
     onSelectQuickSite: (String) -> Unit,
+    onOpenInBrave: () -> Unit,
     onOpenProxySheet: () -> Unit,
     onOpenQuickBrowser: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
@@ -1500,6 +1507,10 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Whoer IP & Fingerprint") },
                                     onClick = { onSelectQuickSite("https://whoer.net/") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Open current page in Brave") },
+                                    onClick = onOpenInBrave
                                 )
                             }
                         }
