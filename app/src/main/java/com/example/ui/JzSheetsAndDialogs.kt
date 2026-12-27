@@ -675,9 +675,9 @@ fun DeviceAndIdentitySheet(
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = CyanPrimary)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Native Browser Profile", style = MaterialTheme.typography.titleSmall)
+                                Text("Native Browser Profile (Recommended)", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Uses your device's default WebView User-Agent (clean & fast)",
+                                    "Matches your device's built-in WebView engine for best compatibility",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -992,10 +992,14 @@ fun DeviceAndIdentitySheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (selected) "Active UA" else "UA Preset",
+                                            text = when {
+                                                selected -> "Active UA"
+                                                brand.id == "chrome" -> "Best Match (WebView)"
+                                                else -> "UA Preset"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 9.sp,
-                                            color = if (selected) accent else TextSecondary,
+                                            color = if (selected || brand.id == "chrome") accent else TextSecondary,
                                             maxLines = 1
                                         )
                                     }

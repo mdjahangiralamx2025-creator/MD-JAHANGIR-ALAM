@@ -23,7 +23,7 @@ data class PersistedSettings(
     val activeProxyId: String? = null,
     val proxyEnabled: Boolean = false,
     val desktopMode: Boolean = false,
-    val desktopZoomPercent: Int = 60,
+    val desktopZoomPercent: Int = 100,
     val mobileZoomPercent: Int = 100,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
@@ -64,14 +64,15 @@ class JzRepository(private val context: Context) {
         val GECKO_DEFAULT_V1_MIGRATED = booleanPreferencesKey("gecko_default_v1_migrated")
         val ZOOM_DEFAULT_100_MIGRATED = booleanPreferencesKey("zoom_default_100_migrated")
         val ZOOM_DEFAULT_60_MIGRATED = booleanPreferencesKey("zoom_default_60_migrated")
+        val ZOOM_DEFAULT_100_RESET_MIGRATED = booleanPreferencesKey("zoom_default_100_reset_migrated")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
         val rawDesktopZoom = prefs[Keys.DESKTOP_ZOOM_PERCENT]
-        val zoom60Migrated = prefs[Keys.ZOOM_DEFAULT_60_MIGRATED] == true
+        val zoom100ResetMigrated = prefs[Keys.ZOOM_DEFAULT_100_RESET_MIGRATED] == true
         val effectiveDesktopZoom = when {
-            rawDesktopZoom == null -> 60
-            !zoom60Migrated && (rawDesktopZoom == 100 || rawDesktopZoom == 50) -> 60
+            rawDesktopZoom == null -> 100
+            !zoom100ResetMigrated && (rawDesktopZoom == 60 || rawDesktopZoom == 50) -> 100
             else -> rawDesktopZoom.coerceIn(30, 150)
         }
         val savedBrowser = prefs[Keys.SELECTED_BROWSER_ID]?.takeIf { id ->
@@ -130,6 +131,7 @@ class JzRepository(private val context: Context) {
             it[Keys.DESKTOP_ZOOM_PERCENT] = percent.coerceIn(30, 150)
             it[Keys.ZOOM_DEFAULT_100_MIGRATED] = true
             it[Keys.ZOOM_DEFAULT_60_MIGRATED] = true
+            it[Keys.ZOOM_DEFAULT_100_RESET_MIGRATED] = true
         }
     }
 
