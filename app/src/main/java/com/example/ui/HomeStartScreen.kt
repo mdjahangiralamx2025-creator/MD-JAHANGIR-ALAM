@@ -68,7 +68,7 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun HomeStartScreen(
-    isGeckoEngine: Boolean,
+    selectedBrowserId: String,
     onNavigateUrl: (String) -> Unit,
     onOpenInstagram: () -> Unit,
     onOpenFacebook: () -> Unit,
@@ -79,9 +79,17 @@ fun HomeStartScreen(
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
-    val activeBrowserName = if (isGeckoEngine) "Firefox" else "Chrome"
-    val activeBrowserLogo = if (isGeckoEngine) R.drawable.ic_browser_firefox else R.drawable.ic_browser_chrome
-    val activeAccent = if (isGeckoEngine) CoralAccent else CyanPrimary
+    val activeBrowser = remember(selectedBrowserId) {
+        if (selectedBrowserId == "custom") null
+        else com.example.model.DeviceProfileCatalog.findBrowser(selectedBrowserId)
+    }
+    val activeBrowserName = activeBrowser?.shortName ?: "Custom UA"
+    val activeBrowserLogo = activeBrowser?.logoRes ?: R.drawable.ic_browser_chrome
+    val activeAccent = if (selectedBrowserId == "firefox" || selectedBrowserId == "brave" || selectedBrowserId == "opera" || selectedBrowserId == "opera_gx") {
+        CoralAccent
+    } else {
+        CyanPrimary
+    }
 
     Box(
         modifier = modifier
@@ -130,7 +138,7 @@ fun HomeStartScreen(
                 )
             }
 
-            // Active Browser quick switcher pill
+            // Active Browser UA Preset quick switcher pill
             Surface(
                 color = activeAccent.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(50),
@@ -151,7 +159,7 @@ fun HomeStartScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Browser: $activeBrowserName (Tap to switch)",
+                        text = "Preset: $activeBrowserName (Tap to switch)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = activeAccent

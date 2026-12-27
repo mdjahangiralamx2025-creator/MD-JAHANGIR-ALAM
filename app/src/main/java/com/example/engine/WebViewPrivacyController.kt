@@ -62,8 +62,10 @@ object WebViewPrivacyController {
     private fun alignUaWithSystemChromium(ua: String, fullVer: String, majorVer: String): String {
         return ua
             .replace(Regex("Chrome/\\d+\\.\\d+\\.\\d+\\.\\d+"), "Chrome/$fullVer")
+            .replace(Regex("CriOS/\\d+\\.\\d+\\.\\d+\\.\\d+"), "CriOS/$fullVer")
             .replace(Regex("Edg/\\d+\\.\\d+\\.\\d+\\.\\d+"), "Edg/$majorVer.0.0.0")
             .replace(Regex("EdgA/\\d+\\.\\d+\\.\\d+\\.\\d+"), "EdgA/$majorVer.0.0.0")
+            .replace(Regex("EdgiOS/\\d+\\.\\d+\\.\\d+\\.\\d+"), "EdgiOS/$majorVer.0.0.0")
     }
 
     @Suppress("DEPRECATION", "RequiresFeature")
@@ -584,10 +586,14 @@ object WebViewPrivacyController {
             val chPlatform = JSONObject.quote(if (desktopMode) "Windows" else "Android")
             val chMobile = if (desktopMode) "false" else "true"
             val brandName = when (profile.browserId) {
-                "opera" -> "Opera"
+                "opera", "opera_gx" -> "Opera"
                 "edge" -> "Microsoft Edge"
                 "brave" -> "Brave"
                 "vivaldi" -> "Vivaldi"
+                "samsung" -> "Samsung Internet"
+                "yandex" -> "Yandex"
+                "ddg" -> "DuckDuckGo"
+                "uc" -> "UCBrowser"
                 else -> "Google Chrome"
             }
             val brandJs = JSONObject.quote(brandName)

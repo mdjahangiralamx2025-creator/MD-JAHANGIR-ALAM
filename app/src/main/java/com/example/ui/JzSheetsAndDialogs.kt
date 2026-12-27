@@ -675,9 +675,9 @@ fun DeviceAndIdentitySheet(
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = CyanPrimary)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Real Device Stealth (Anti-Ban)", style = MaterialTheme.typography.titleSmall)
+                                Text("Native Browser Profile", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Matches your real phone profile with zero JS hooks (best for Instagram)",
+                                    "Uses your device's default WebView User-Agent (clean & fast)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -698,9 +698,9 @@ fun DeviceAndIdentitySheet(
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = EmeraldLive)
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Anti-Detection & WebRTC Shield", style = MaterialTheme.typography.titleSmall)
+                                Text("Privacy & WebRTC Guard", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Masks automation and blocks WebRTC IP leaks on proxies",
+                                    "Matches User-Agent profile properties and limits WebRTC ICE leaks",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -927,146 +927,83 @@ fun DeviceAndIdentitySheet(
             }
             HorizontalDivider(color = BorderSubtle)
 
-            // Dual Built-in Browser Switcher at bottom of Settings
-            Text("Browser", style = MaterialTheme.typography.titleSmall)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val isFirefoxSelected = uiState.selectedBrowserId == "firefox"
-                val isChromeSelected = !isFirefoxSelected && uiState.selectedBrowserId != "custom"
-
-                // Chrome
-                Surface(
-                    color = if (isChromeSelected) CyanPrimary.copy(alpha = 0.10f) else SurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        if (isChromeSelected) 1.5.dp else 1.dp,
-                        if (isChromeSelected) CyanPrimary else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable {
-                            onSelectBrowser("chrome", null)
-                            onDismiss()
-                        }
-                        .testTag("browser_engine_card_chrome")
-                ) {
+            // Full 16 Browser User-Agent Preset Grid (Lightweight System WebView)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Browser User-Agent (${DeviceProfileCatalog.browsers.size} Presets)",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    "Runs on Android's fast built-in WebView engine (small APK size)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+            val browserRows = remember { DeviceProfileCatalog.browsers.chunked(2) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                browserRows.forEach { rowItems ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        RadioButton(
-                            selected = isChromeSelected,
-                            onClick = {
-                                onSelectBrowser("chrome", null)
-                                onDismiss()
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = CyanPrimary)
-                        )
-                        Image(
-                            painter = painterResource(R.drawable.ic_browser_chrome),
-                            contentDescription = "Chrome",
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Chrome",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Built-in Browser",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        if (isChromeSelected) {
+                        rowItems.forEach { brand ->
+                            val selected = uiState.selectedBrowserId == brand.id
+                            val accent = if (brand.id == "firefox" || brand.id == "brave" || brand.id == "opera" || brand.id == "opera_gx") {
+                                CoralAccent
+                            } else {
+                                CyanPrimary
+                            }
                             Surface(
-                                color = CyanPrimary.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.8.dp, CyanPrimary.copy(alpha = 0.7f))
+                                color = if (selected) accent.copy(alpha = 0.12f) else SurfaceCard,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else BorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .clickable {
+                                        onSelectBrowser(brand.id, null)
+                                        onDismiss()
+                                    }
+                                    .testTag("browser_engine_card_${brand.id}")
                             ) {
-                                Text(
-                                    text = "Active",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyanPrimary,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(brand.logoRes),
+                                        contentDescription = brand.name,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = brand.shortName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (selected) "Active UA" else "UA Preset",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 9.sp,
+                                            color = if (selected) accent else TextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-
-                // Firefox
-                Surface(
-                    color = if (isFirefoxSelected) CoralAccent.copy(alpha = 0.10f) else SurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        if (isFirefoxSelected) 1.5.dp else 1.dp,
-                        if (isFirefoxSelected) CoralAccent else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable {
-                            onSelectBrowser("firefox", null)
-                            onDismiss()
-                        }
-                        .testTag("browser_engine_card_firefox")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        RadioButton(
-                            selected = isFirefoxSelected,
-                            onClick = {
-                                onSelectBrowser("firefox", null)
-                                onDismiss()
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = CoralAccent)
-                        )
-                        Image(
-                            painter = painterResource(R.drawable.ic_browser_firefox),
-                            contentDescription = "Firefox",
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Firefox",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Built-in Browser",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        if (isFirefoxSelected) {
-                            Surface(
-                                color = CoralAccent.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.8.dp, CoralAccent.copy(alpha = 0.7f))
-                            ) {
-                                Text(
-                                    text = "Active",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CoralAccent,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

@@ -1,7 +1,0 @@
-/* Ensure form input borders render cleanly on Meta/Instagram pages in GeckoView */
-input,
-select,
-textarea {
-  box-sizing: border-box !important;
-  background-clip: padding-box !important;
-}

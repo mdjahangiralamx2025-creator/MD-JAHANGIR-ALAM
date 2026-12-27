@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.jzpro.mxbkqr"
     minSdk = 26
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.0.7"
+    versionCode = 11
+    versionName = "1.0.8"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -104,7 +104,6 @@ dependencies {
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.webkit)
-  implementation(libs.mozilla.geckoview.omni)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

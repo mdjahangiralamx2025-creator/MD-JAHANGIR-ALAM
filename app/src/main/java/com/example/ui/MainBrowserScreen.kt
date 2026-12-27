@@ -198,16 +198,9 @@ fun MainBrowserScreen(
     var showCameraOriginDialog by remember { mutableStateOf(false) }
     val allowedCameraOrigins = remember { mutableStateOf(setOf<String>()) }
 
-    var pendingGeckoCameraCallbacks by remember { mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null) }
-
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val geckoCbs = pendingGeckoCameraCallbacks
-        pendingGeckoCameraCallbacks = null
-        if (geckoCbs != null) {
-            if (granted) geckoCbs.first() else geckoCbs.second()
-        }
         val req = pendingCameraRequest
         pendingCameraRequest = null
         showCameraOriginDialog = false
@@ -405,26 +398,8 @@ fun MainBrowserScreen(
                         .fillMaxWidth()
                         .background(ObsidianBg)
                 ) {
-                    key(uiState.webViewEpoch, uiState.isGeckoEngine) {
-                        if (uiState.isGeckoEngine) {
-                            GeckoBrowserPane(
-                                uiState = uiState,
-                                viewModel = viewModel,
-                                onRequestCameraPermission = { onGranted, onDenied ->
-                                    val hasCam = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasCam) {
-                                        onGranted()
-                                    } else {
-                                        pendingGeckoCameraCallbacks = onGranted to onDenied
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else AndroidView(
+                    key(uiState.webViewEpoch) {
+                        AndroidView(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("jz_webview"),
@@ -1022,7 +997,7 @@ fun MainBrowserScreen(
 
                     if (uiState.showHomeScreen) {
                         HomeStartScreen(
-                            isGeckoEngine = uiState.isGeckoEngine,
+                            selectedBrowserId = uiState.selectedBrowserId,
                             onNavigateUrl = { url ->
                                 focusManager.clearFocus()
                                 viewModel.navigateToInput(url)
@@ -1339,11 +1314,15 @@ private fun TopBrowserDock(
                                 modifier = Modifier.size(11.dp)
                             )
                         }
-                        val engineTag = if (uiState.isGeckoEngine) "Firefox" else "Chrome"
-                        val engineColor = if (uiState.isGeckoEngine) CoralAccent else CyanPrimary
+                        val engineTag = if (uiState.selectedDevice.isCustom) "Custom UA" else activeBrowserBrand.shortName
+                        val engineColor = if (uiState.selectedBrowserId == "firefox" || uiState.selectedBrowserId == "brave" || uiState.selectedBrowserId == "opera" || uiState.selectedBrowserId == "opera_gx") {
+                            CoralAccent
+                        } else {
+                            CyanPrimary
+                        }
                         val modeLabel = when {
-                            uiState.selectedDevice.isCustom -> "Custom UA"
-                            uiState.nativeStealthMode && !uiState.desktopMode -> "Real Stealth"
+                            uiState.selectedDevice.isCustom -> activePhoneSpec.shortName
+                            uiState.nativeStealthMode && !uiState.desktopMode -> "Native Profile"
                             else -> activePhoneSpec.shortName
                         }
                         Surface(
@@ -1966,7 +1945,7 @@ private fun BrowserBottomBar(
             ) {
                 Icon(
                     Icons.Rounded.Home,
-                    contentDescription = "Instagram Home",
+                    contentDescription = "Home",
                     tint = CyanPrimary,
                     modifier = Modifier.size(20.dp)
                 )

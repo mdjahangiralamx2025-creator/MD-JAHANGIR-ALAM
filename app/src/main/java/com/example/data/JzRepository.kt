@@ -75,8 +75,11 @@ class JzRepository(private val context: Context) {
             else -> rawDesktopZoom.coerceIn(30, 150)
         }
         val savedBrowser = prefs[Keys.SELECTED_BROWSER_ID]?.takeIf { id ->
-            id == "chrome" || id == "firefox" || id == "custom"
+            id == "custom" || com.example.model.DeviceProfileCatalog.browsers.any { it.id == id }
         } ?: "chrome"
+        val savedPhone = prefs[Keys.SELECTED_PHONE_ID]?.takeIf { id ->
+            com.example.model.DeviceProfileCatalog.phones.any { it.id == id }
+        } ?: "s25_ultra"
         PersistedSettings(
             homeUrl = prefs[Keys.HOME_URL] ?: "https://www.instagram.com/",
             proxies = decodeProxies(prefs[Keys.PROXIES_JSON]),
@@ -89,13 +92,7 @@ class JzRepository(private val context: Context) {
             autoMacOnDeleteEnabled = prefs[Keys.AUTO_MAC_ON_DELETE] ?: true,
             autoMac10sEnabled = prefs[Keys.AUTO_MAC_10S] ?: false,
             selectedBrowserId = savedBrowser,
-            selectedPhoneId = prefs[Keys.SELECTED_PHONE_ID]?.takeIf { id ->
-                id in setOf(
-                    "s25_ultra", "s24_ultra", "iphone_16_pro_max", "iphone_15_pro",
-                    "pixel_9_pro_xl", "oneplus_13", "xiaomi_15_pro", "vivo_x200_pro",
-                    "rog_phone_8", "ipad_pro_m4"
-                )
-            } ?: "s25_ultra",
+            selectedPhoneId = savedPhone,
             customUserAgent = prefs[Keys.CUSTOM_UA] ?: "",
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,

@@ -19,25 +19,38 @@ class ExampleUnitTest {
 
   @Test
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
-    assertEquals(2, DeviceProfileCatalog.browsers.size)
-    assertEquals(
-      setOf("chrome", "firefox"),
-      DeviceProfileCatalog.browsers.map { it.id }.toSet()
-    )
-    assertEquals(10, DeviceProfileCatalog.phones.size)
+    assertEquals(16, DeviceProfileCatalog.browsers.size)
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "chrome" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "firefox" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "edge" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "opera" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "opera_gx" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "brave" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "vivaldi" })
+    assertTrue(DeviceProfileCatalog.browsers.any { it.id == "safari" })
+    assertEquals(20, DeviceProfileCatalog.phones.size)
+
     val profile = DeviceProfileCatalog.buildProfile("chrome", "s25_ultra")
-    assertEquals("Chrome • Galaxy S25 Ultra", profile.name)
+    assertEquals("Chrome • S25 Ultra", profile.name)
     assertTrue(profile.mobileUserAgent.contains("Chrome/"))
 
     val ffProfile = DeviceProfileCatalog.buildProfile("firefox", "s25_ultra")
-    assertEquals("Firefox • Galaxy S25 Ultra", ffProfile.name)
+    assertEquals("Firefox • S25 Ultra", ffProfile.name)
     assertTrue(ffProfile.mobileUserAgent.contains("Firefox/"))
 
-    val iphone = DeviceProfileCatalog.buildProfile("chrome", "iphone_16_pro_max")
-    assertEquals("iPhone", iphone.platform)
-    assertTrue(iphone.mobileUserAgent.contains("iPhone;"))
+    val iphoneChrome = DeviceProfileCatalog.buildProfile("chrome", "iphone_16_pro_max")
+    assertEquals("iPhone", iphoneChrome.platform)
+    assertTrue(iphoneChrome.mobileUserAgent.contains("iPhone;"))
+    assertTrue(iphoneChrome.mobileUserAgent.contains("CriOS/"))
 
-    val ipad = DeviceProfileCatalog.buildProfile("chrome", "ipad_pro_m4")
+    val iphoneEdge = DeviceProfileCatalog.buildProfile("edge", "iphone_16_pro_max")
+    assertTrue(iphoneEdge.mobileUserAgent.contains("EdgiOS/"))
+
+    val safariOnAndroid = DeviceProfileCatalog.buildProfile("safari", "s25_ultra")
+    assertEquals("iPhone", safariOnAndroid.platform)
+    assertTrue(safariOnAndroid.mobileUserAgent.contains("iPhone;"))
+
+    val ipad = DeviceProfileCatalog.buildProfile("safari", "ipad_pro_m4")
     assertEquals("iPad", ipad.platform)
     assertTrue(ipad.mobileUserAgent.contains("iPad;"))
   }
