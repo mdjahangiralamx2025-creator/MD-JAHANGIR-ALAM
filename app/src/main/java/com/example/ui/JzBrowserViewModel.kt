@@ -83,7 +83,8 @@ data class BrowserUiState(
     val isCheckingIp: Boolean = false,
     val activeCookiePreview: CookieSnapshot? = null,
     val showStartupTelegramNotice: Boolean = true,
-    val darkModeEnabled: Boolean = true
+    val darkModeEnabled: Boolean = true,
+    val showHomeScreen: Boolean = false
 ) {
     val isGeckoEngine: Boolean
         get() = selectedBrowserId == "firefox"
@@ -114,6 +115,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             "https://accountscenter.instagram.com/account_overview/"
         const val URL_MANAGE_DARK =
             "https://accountscenter.instagram.com/manage/?theme=dark"
+        const val URL_ADD_ACCOUNT =
+            "https://www.instagram.com/accounts/login/?source=switcher"
         const val TELEGRAM_URL = "https://t.me/EasyIncomeJobs"
         private const val AUTO_MAC_INTERVAL_MS = 10_000L
     }
@@ -142,7 +145,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val lastExitIp: String = "",
         val isCheckingIp: Boolean = false,
         val activeCookiePreview: CookieSnapshot? = null,
-        val showStartupTelegramNotice: Boolean = true
+        val showStartupTelegramNotice: Boolean = true,
+        val showHomeScreen: Boolean = false
     )
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -194,7 +198,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             isCheckingIp = t.isCheckingIp,
             activeCookiePreview = t.activeCookiePreview,
             showStartupTelegramNotice = t.showStartupTelegramNotice,
-            darkModeEnabled = persisted.darkModeEnabled
+            darkModeEnabled = persisted.darkModeEnabled,
+            showHomeScreen = t.showHomeScreen
         )
     }.stateIn(
         scope = viewModelScope,
@@ -603,7 +608,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageError = null,
                 isSlowLoading = false,
                 loadProgress = 12,
-                isLoading = true
+                isLoading = true,
+                showHomeScreen = false
             )
         }
         restartLoadingWatchdog()
@@ -662,6 +668,14 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openManageAccounts() {
         navigateToInput(URL_MANAGE_DARK)
+    }
+
+    fun openAddAccount() {
+        navigateToInput(URL_ADD_ACCOUNT)
+    }
+
+    fun dismissHomeScreen() {
+        _transient.update { it.copy(showHomeScreen = false) }
     }
 
     fun updateWebNavigationState(
@@ -815,30 +829,15 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun goHome() {
-        val wv = webViewRef
+        stopLoadingWatchdog()
         _transient.update {
             it.copy(
                 urlInput = "",
-                currentUrl = URL_IG_HOME,
                 pageError = null,
                 isSlowLoading = false,
-                canGoBack = false,
-                canGoForward = false,
-                loadProgress = 12,
-                isLoading = true
+                isLoading = false,
+                showHomeScreen = true
             )
-        }
-        restartLoadingWatchdog()
-        if (uiState.value.isGeckoEngine) {
-            geckoSessionRef?.loadUri(URL_IG_HOME)
-        } else if (wv != null) {
-            wv.setNetworkAvailable(true)
-            wv.stopLoading()
-            wv.scrollTo(0, 0)
-            wv.clearHistory()
-            wv.loadUrl(URL_IG_HOME)
-        } else {
-            _effects.tryEmit(BrowserEffect.LoadUrl(URL_IG_HOME))
         }
     }
 
@@ -849,7 +848,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageError = null,
                 isSlowLoading = false,
                 loadProgress = 12,
-                isLoading = true
+                isLoading = true,
+                showHomeScreen = false
             )
         }
         restartLoadingWatchdog()
@@ -899,7 +899,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 currentUrl = cleanTarget,
                 urlInput = "",
                 loadProgress = if (reloadAfter) 12 else 0,
-                isLoading = reloadAfter
+                isLoading = reloadAfter,
+                showHomeScreen = false
             )
         }
         if (state.isGeckoEngine) {
@@ -1560,7 +1561,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                             pageError = null,
                             isSlowLoading = false,
                             loadProgress = 12,
-                            isLoading = true
+                            isLoading = true,
+                            showHomeScreen = false
                         )
                     }
                     geckoSessionRef?.loadUri(landingUrl)
@@ -1588,6 +1590,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         isSlowLoading = false,
                         loadProgress = 12,
                         isLoading = true,
+                        showHomeScreen = false,
                         webViewEpoch = if (activeWv == null) it.webViewEpoch + 1 else it.webViewEpoch
                     )
                 }

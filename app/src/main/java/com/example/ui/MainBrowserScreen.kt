@@ -286,7 +286,7 @@ fun MainBrowserScreen(
     }
 
     BackHandler(
-        enabled = uiState.showStartupTelegramNotice || uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showQuickBrowserDialog || showCookiesLoginSheet
+        enabled = uiState.showStartupTelegramNotice || uiState.showHomeScreen || uiState.canGoBack || uiState.isToolsHidden || showProxySheet || showDeviceSheet || showQuickBrowserDialog || showCookiesLoginSheet
     ) {
         when {
             uiState.showStartupTelegramNotice -> viewModel.dismissStartupTelegramNotice()
@@ -294,6 +294,7 @@ fun MainBrowserScreen(
             showProxySheet -> showProxySheet = false
             showDeviceSheet -> showDeviceSheet = false
             showCookiesLoginSheet -> showCookiesLoginSheet = false
+            uiState.showHomeScreen -> viewModel.dismissHomeScreen()
             uiState.canGoBack -> viewModel.goBack()
             uiState.isToolsHidden -> viewModel.toggleToolsHidden(false)
         }
@@ -1018,6 +1019,38 @@ fun MainBrowserScreen(
                             }
                         }
                     }
+
+                    if (uiState.showHomeScreen) {
+                        HomeStartScreen(
+                            isGeckoEngine = uiState.isGeckoEngine,
+                            onNavigateUrl = { url ->
+                                focusManager.clearFocus()
+                                viewModel.navigateToInput(url)
+                            },
+                            onOpenInstagram = {
+                                focusManager.clearFocus()
+                                viewModel.openInstagram()
+                            },
+                            onOpenFacebook = {
+                                focusManager.clearFocus()
+                                viewModel.openFacebook()
+                            },
+                            onOpenAddAccount = {
+                                focusManager.clearFocus()
+                                viewModel.openAddAccount()
+                            },
+                            onOpenManageAccounts = {
+                                focusManager.clearFocus()
+                                viewModel.openManageAccounts()
+                            },
+                            onOpenTwoFactor = {
+                                focusManager.clearFocus()
+                                viewModel.openTwoFactorManual()
+                            },
+                            onOpenSettings = { showDeviceSheet = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
@@ -1513,6 +1546,10 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Manage Accounts (Dark)") },
                                     onClick = { onSelectQuickSite(JzBrowserViewModel.URL_MANAGE_DARK) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add Account (Instagram)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_ADD_ACCOUNT) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Outlook Sign Up (Mail)") },
