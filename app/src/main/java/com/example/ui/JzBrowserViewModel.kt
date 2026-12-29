@@ -112,6 +112,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             "https://accountscenter.instagram.com/manage/?theme=dark"
         const val URL_ADD_ACCOUNT =
             "https://www.instagram.com/accounts/login/?source=switcher"
+        const val URL_META_AUTH = "https://auth.meta.com/"
+        const val URL_META_HORIZON = "https://horizon.meta.com/"
         const val TELEGRAM_URL = "https://t.me/EasyIncomeJobs"
         private const val AUTO_MAC_INTERVAL_MS = 10_000L
     }

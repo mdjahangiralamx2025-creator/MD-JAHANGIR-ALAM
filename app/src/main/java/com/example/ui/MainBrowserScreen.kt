@@ -1531,6 +1531,14 @@ private fun TopBrowserDock(
                                     onClick = { onSelectQuickSite(JzBrowserViewModel.URL_ADD_ACCOUNT) }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Meta Account (auth.meta.com)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_META_AUTH) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Meta Horizon (horizon.meta.com)") },
+                                    onClick = { onSelectQuickSite(JzBrowserViewModel.URL_META_HORIZON) }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Outlook Sign Up (Mail)") },
                                     onClick = { onSelectQuickSite("https://signup.live.com/") }
                                 )

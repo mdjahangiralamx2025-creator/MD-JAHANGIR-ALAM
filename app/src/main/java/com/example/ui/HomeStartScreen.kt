@@ -269,6 +269,39 @@ fun HomeStartScreen(
                             .testTag("home_shortcut_google")
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HomeIconShortcut(
+                        label = "Meta Account",
+                        icon = Icons.Rounded.Public,
+                        accent = Color(0xFF0668E1),
+                        onClick = { onNavigateUrl(JzBrowserViewModel.URL_META_AUTH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_shortcut_meta_auth")
+                    )
+                    HomeIconShortcut(
+                        label = "Meta Horizon",
+                        icon = Icons.Rounded.Public,
+                        accent = Color(0xFF0082FB),
+                        onClick = { onNavigateUrl(JzBrowserViewModel.URL_META_HORIZON) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_shortcut_meta_horizon")
+                    )
+                    HomeIconShortcut(
+                        label = "Outlook",
+                        icon = Icons.Rounded.Public,
+                        accent = Color(0xFF0078D4),
+                        onClick = { onNavigateUrl("https://signup.live.com/") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_shortcut_outlook")
+                    )
+                }
             }
         }
     }

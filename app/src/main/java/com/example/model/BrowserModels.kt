@@ -113,7 +113,7 @@ object DeviceProfileCatalog {
     private const val SAFARI_DESKTOP_MAC =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
 
-    // 16 accurate browser User-Agent presets running on Android's lightweight built-in Chromium WebView engine
+    // 24 browser User-Agent presets running on Android's lightweight built-in Chromium WebView engine
     val browsers: List<BrowserBrand> = listOf(
         BrowserBrand("chrome", "Chrome", "Chrome", R.drawable.ic_browser_chrome, CHROME_DESKTOP_WIN, ""),
         BrowserBrand("edge", "Edge", "Edge", R.drawable.ic_browser_edge, EDGE_DESKTOP_WIN, " EdgA/131.0.2903.70"),
@@ -130,7 +130,15 @@ object DeviceProfileCatalog {
         BrowserBrand("uc", "UC Browser", "UC", R.drawable.ic_browser_uc, CHROME_DESKTOP_WIN, " UCBrowser/13.7.2.1322"),
         BrowserBrand("kiwi", "Kiwi", "Kiwi", R.drawable.ic_browser_kiwi, CHROME_DESKTOP_WIN, ""),
         BrowserBrand("dolphin", "Dolphin", "Dolphin", R.drawable.ic_browser_dolphin, CHROME_DESKTOP_WIN, ""),
-        BrowserBrand("aloha", "Aloha", "Aloha", R.drawable.ic_browser_aloha, CHROME_DESKTOP_WIN, " AlohaBrowser/6.12.0")
+        BrowserBrand("aloha", "Aloha", "Aloha", R.drawable.ic_browser_aloha, CHROME_DESKTOP_WIN, " AlohaBrowser/6.12.0"),
+        BrowserBrand("arc", "Arc Search", "Arc", R.drawable.ic_browser_arc, SAFARI_DESKTOP_MAC, ""),
+        BrowserBrand("lemur", "Lemur", "Lemur", R.drawable.ic_browser_lemur, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("phoenix", "Phoenix", "Phoenix", R.drawable.ic_browser_phoenix, CHROME_DESKTOP_WIN, " PHX/14.5"),
+        BrowserBrand("puffin", "Puffin", "Puffin", R.drawable.ic_browser_puffin, CHROME_DESKTOP_WIN, " Puffin/9.10.0"),
+        BrowserBrand("quetta", "Quetta", "Quetta", R.drawable.ic_browser_quetta, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("soul", "Soul", "Soul", R.drawable.ic_browser_soul, CHROME_DESKTOP_WIN, ""),
+        BrowserBrand("tor", "Tor UA Preset", "Tor (UA)", R.drawable.ic_browser_tor, FIREFOX_DESKTOP_WIN, ""),
+        BrowserBrand("via", "Via", "Via", R.drawable.ic_browser_via, CHROME_DESKTOP_WIN, "")
     )
 
     // 20 popular real phone & tablet User-Agent models with accurate dimensions, OS & platform values

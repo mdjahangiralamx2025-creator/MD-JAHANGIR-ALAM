@@ -133,6 +133,7 @@ object WebViewPrivacyController {
         settings.setGeolocationEnabled(false)
         settings.saveFormData = false
         settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(false)
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -797,6 +798,9 @@ object WebViewPrivacyController {
         val lower = url.orEmpty().lowercase()
         if (lower.isBlank()) return false
         return lower.contains("accountscenter.") ||
+            lower.contains("auth.meta.com") ||
+            lower.contains("horizon.meta.com") ||
+            lower.contains("meta.com/account") ||
             lower.contains("/two_factor") ||
             lower.contains("/account_overview") ||
             lower.contains("accountscenter.instagram.com") ||

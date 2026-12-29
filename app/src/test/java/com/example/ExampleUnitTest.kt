@@ -19,7 +19,7 @@ class ExampleUnitTest {
 
   @Test
   fun deviceProfileCatalog_buildsValidBrowserPhonePair() {
-    assertEquals(16, DeviceProfileCatalog.browsers.size)
+    assertEquals(24, DeviceProfileCatalog.browsers.size)
     assertTrue(DeviceProfileCatalog.browsers.any { it.id == "chrome" })
     assertTrue(DeviceProfileCatalog.browsers.any { it.id == "firefox" })
     assertTrue(DeviceProfileCatalog.browsers.any { it.id == "edge" })
@@ -137,10 +137,12 @@ class ExampleUnitTest {
   fun accountsCenter_usesResponsiveViewportInDesktopMode() {
     val ig2fa = "https://accountscenter.instagram.com/password_and_security/two_factor/?theme=dark"
     val fb2fa = "https://accountscenter.facebook.com/password_and_security/two_factor"
+    val metaAuth = "https://auth.meta.com/"
     val igHome = "https://www.instagram.com/"
 
     assertTrue(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(ig2fa))
     assertTrue(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(fb2fa))
+    assertTrue(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(metaAuth))
     assertFalse(com.example.engine.WebViewPrivacyController.isAccountsCenterUrl(igHome))
 
     val js2fa = com.example.engine.WebViewPrivacyController.buildViewportZoomJs(true, ig2fa)
