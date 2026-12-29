@@ -1002,26 +1002,6 @@ fun MainBrowserScreen(
                                 focusManager.clearFocus()
                                 viewModel.navigateToInput(url)
                             },
-                            onOpenInstagram = {
-                                focusManager.clearFocus()
-                                viewModel.openInstagram()
-                            },
-                            onOpenFacebook = {
-                                focusManager.clearFocus()
-                                viewModel.openFacebook()
-                            },
-                            onOpenAddAccount = {
-                                focusManager.clearFocus()
-                                viewModel.openAddAccount()
-                            },
-                            onOpenManageAccounts = {
-                                focusManager.clearFocus()
-                                viewModel.openManageAccounts()
-                            },
-                            onOpenTwoFactor = {
-                                focusManager.clearFocus()
-                                viewModel.openTwoFactorManual()
-                            },
                             onOpenSettings = { showDeviceSheet = true },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1537,6 +1517,10 @@ private fun TopBrowserDock(
                                 DropdownMenuItem(
                                     text = { Text("Meta Horizon (horizon.meta.com)") },
                                     onClick = { onSelectQuickSite(JzBrowserViewModel.URL_META_HORIZON) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Meta AI (meta.ai)") },
+                                    onClick = { onSelectQuickSite("https://www.meta.ai/") }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Outlook Sign Up (Mail)") },

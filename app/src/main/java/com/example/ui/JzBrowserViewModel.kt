@@ -64,7 +64,7 @@ data class BrowserUiState(
     val desktopZoomPercent: Int = WebViewPrivacyController.DEFAULT_DESKTOP_ZOOM_PERCENT,
     val mobileZoomPercent: Int = WebViewPrivacyController.DEFAULT_MOBILE_ZOOM_PERCENT,
     val zoomPercent: Int = WebViewPrivacyController.DEFAULT_MOBILE_ZOOM_PERCENT,
-    val nativeStealthMode: Boolean = false,
+    val nativeStealthMode: Boolean = true,
     val fingerprintShield: Boolean = true,
     val autoMacOnDeleteEnabled: Boolean = true,
     val autoMac10sEnabled: Boolean = false,

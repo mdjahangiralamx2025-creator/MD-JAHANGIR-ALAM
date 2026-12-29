@@ -715,9 +715,9 @@ fun DeviceAndIdentitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto New MAC on Delete", style = MaterialTheme.typography.titleSmall)
+                            Text("Auto New Session ID on Delete", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Generates new MAC, Serial & Canvas ID every time you click Delete",
+                                "Generates a new virtual MAC label, Serial & session ID when clearing data (cannot change Android hardware Wi-Fi MAC)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -731,9 +731,9 @@ fun DeviceAndIdentitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto MAC Timer (Every 10s)", style = MaterialTheme.typography.titleSmall)
+                            Text("Auto Session ID Timer (Every 10s)", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Optional background MAC/Canvas ID rotation every 10 seconds",
+                                "Optional background virtual session ID/label rotation every 10 seconds",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

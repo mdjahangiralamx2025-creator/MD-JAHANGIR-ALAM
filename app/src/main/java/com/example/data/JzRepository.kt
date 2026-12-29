@@ -34,7 +34,7 @@ data class PersistedSettings(
     val activeSessionNumber: Int = 1,
     val softwareRenderMode: Boolean = false,
     val autoTwoFactorEnabled: Boolean = false,
-    val nativeStealthMode: Boolean = false,
+    val nativeStealthMode: Boolean = true,
     val autoRotateProxyOnDelete: Boolean = false,
     val darkModeEnabled: Boolean = true
 )
@@ -65,6 +65,7 @@ class JzRepository(private val context: Context) {
         val ZOOM_DEFAULT_100_MIGRATED = booleanPreferencesKey("zoom_default_100_migrated")
         val ZOOM_DEFAULT_60_MIGRATED = booleanPreferencesKey("zoom_default_60_migrated")
         val ZOOM_DEFAULT_100_RESET_MIGRATED = booleanPreferencesKey("zoom_default_100_reset_migrated")
+        val NATIVE_DEFAULT_V1_MIGRATED = booleanPreferencesKey("native_default_v1_migrated")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.jzDataStore.data.map { prefs ->
@@ -98,7 +99,11 @@ class JzRepository(private val context: Context) {
             activeSessionNumber = (prefs[Keys.SESSION_NUMBER] ?: 1).coerceIn(1, 20),
             softwareRenderMode = prefs[Keys.SOFTWARE_RENDER] ?: false,
             autoTwoFactorEnabled = prefs[Keys.AUTO_TWO_FACTOR] ?: false,
-            nativeStealthMode = prefs[Keys.NATIVE_STEALTH_MODE] ?: false,
+            nativeStealthMode = if (prefs[Keys.NATIVE_DEFAULT_V1_MIGRATED] == true) {
+                prefs[Keys.NATIVE_STEALTH_MODE] ?: true
+            } else {
+                true
+            },
             autoRotateProxyOnDelete = prefs[Keys.AUTO_ROTATE_PROXY_ON_DELETE] ?: false,
             darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: true
         )
@@ -178,7 +183,10 @@ class JzRepository(private val context: Context) {
     }
 
     suspend fun setNativeStealthMode(enabled: Boolean) {
-        context.jzDataStore.edit { it[Keys.NATIVE_STEALTH_MODE] = enabled }
+        context.jzDataStore.edit {
+            it[Keys.NATIVE_STEALTH_MODE] = enabled
+            it[Keys.NATIVE_DEFAULT_V1_MIGRATED] = true
+        }
     }
 
     suspend fun setAutoRotateProxyOnDelete(enabled: Boolean) {
