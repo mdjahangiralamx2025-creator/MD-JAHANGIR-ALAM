@@ -339,7 +339,6 @@ object WebViewPrivacyController {
                 runCatching {
                     webView?.apply {
                         stopLoading()
-                        loadUrl("about:blank")
                         clearCache(true)
                         clearFormData()
                         clearHistory()
@@ -365,9 +364,7 @@ object WebViewPrivacyController {
                                 db.clearFormData()
                             }
                             if (wipeDiskFiles) {
-                                // Brief pause lets renderer flush pending deletions before disk sweep.
-                                runCatching { Thread.sleep(160L) }
-                                clearWebViewDiskData(appCtx)
+                                clearSafeHttpCaches(appCtx)
                                 runCatching {
                                     mainHandler.post {
                                         runCatching { WebStorage.getInstance().deleteAllData() }
@@ -391,7 +388,7 @@ object WebViewPrivacyController {
                         runFinalCleanup()
                     }
                 }
-                mainHandler.postDelayed({ proceed() }, 280L)
+                mainHandler.postDelayed({ proceed() }, 180L)
                 val dispatched = runCatching {
                     webView.stopLoading()
                     webView.evaluateJavascript(jsCleanup) {
@@ -408,95 +405,37 @@ object WebViewPrivacyController {
         }
     }
 
-    private fun clearWebViewDiskData(appCtx: Context) {
-        // Clear app HTTP/WebView/code caches (never touches filesDir or DataStore prefs).
-        clearDirectoryContents(appCtx.cacheDir)
-        clearDirectoryContents(appCtx.codeCacheDir)
-        appCtx.externalCacheDir?.let { clearDirectoryContents(it) }
+    /**
+     * Deletes only safe app-level HTTP cache files and legacy WebView DBs.
+     * Live Chromium directories (GPUCache, ShaderCache, DawnCache, shared_proto_db,
+     * Local Storage, IndexedDB, Service Worker, etc.) are intentionally cleared via
+     * official Chromium APIs so open renderer/GPU handles stay healthy and never render black.
+     */
+    private fun clearSafeHttpCaches(appCtx: Context) {
+        clearDirectoryContents(appCtx.cacheDir, skipGpuAndCodeDirs = true)
+        appCtx.externalCacheDir?.let { clearDirectoryContents(it, skipGpuAndCodeDirs = true) }
 
-        val targetNames = listOf(
-            "Cache",
-            "Code Cache",
-            "GPUCache",
-            "DawnCache",
-            "DawnGraphiteCache",
-            "DawnWebGPUCache",
-            "GrShaderCache",
-            "ShaderCache",
-            "Local Storage",
-            "Session Storage",
-            "IndexedDB",
-            "Service Worker",
-            "blob_storage",
-            "File System",
-            "WebStorage",
-            "shared_proto_db",
-            "databases",
-            "Local Extension Settings",
-            "AutofillStrikeDatabase",
-            "Session",
-            "Sessions",
-            "Web Data",
-            "Web Data-journal",
-            "History",
-            "History-journal",
-            "Favicons",
-            "Favicons-journal",
-            "Visited Links",
-            "Network Persistent State",
-            "TransportSecurity",
-            "Reporting and NEL",
-            "Reporting and NEL-journal",
-            "SharedStorage",
-            "SharedStorage-wal",
-            "Trust Tokens",
-            "Trust Tokens-journal",
-            "Top Sites",
-            "Top Sites-journal",
-            "Shortcuts",
-            "Shortcuts-journal",
-            "Login Data",
-            "Login Data-journal",
-            "MediaDeviceSalts",
-            "MediaDeviceSalts-journal"
-        )
-
-        val webViewRoots = listOf(
-            File(appCtx.dataDir, "app_webview"),
-            File(appCtx.dataDir, "app_webview/Default"),
-            runCatching { appCtx.getDir("webview", Context.MODE_PRIVATE) }.getOrNull(),
-            runCatching {
-                File(appCtx.getDir("webview", Context.MODE_PRIVATE), "Default")
-            }.getOrNull()
-        ).filterNotNull().distinctBy { it.absolutePath }
-
-        webViewRoots.forEach { root ->
-            if (!root.exists() || !root.isDirectory) return@forEach
-            targetNames.forEach { name ->
-                val f = File(root, name)
-                if (f.exists()) {
-                    runCatching {
-                        if (f.isDirectory) {
-                            f.deleteRecursively()
-                        } else {
-                            f.delete()
-                        }
-                    }
-                }
-            }
-        }
-
-        // Remove legacy Android WebView SQLite files only (never touch app DBs/DataStore).
         listOf("webview.db", "webview.db-journal", "webviewCache.db", "webviewCache.db-journal")
             .forEach { dbName ->
                 runCatching { appCtx.deleteDatabase(dbName) }
             }
     }
 
-    private fun clearDirectoryContents(dir: File?) {
+    private fun clearDirectoryContents(dir: File?, skipGpuAndCodeDirs: Boolean = false) {
         if (dir == null || !dir.exists() || !dir.isDirectory) return
         val children = dir.listFiles() ?: return
         children.forEach { child ->
+            val lower = child.name.lowercase(Locale.US)
+            if (skipGpuAndCodeDirs && (
+                    lower.contains("gpu") ||
+                        lower.contains("shader") ||
+                        lower.contains("dawn") ||
+                        lower.contains("code_cache") ||
+                        lower.contains("oat")
+                    )
+            ) {
+                return@forEach
+            }
             runCatching {
                 if (child.isDirectory) {
                     child.deleteRecursively()

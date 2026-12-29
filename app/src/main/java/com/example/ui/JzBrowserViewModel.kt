@@ -82,7 +82,9 @@ data class BrowserUiState(
     val activeCookiePreview: CookieSnapshot? = null,
     val showStartupTelegramNotice: Boolean = true,
     val darkModeEnabled: Boolean = true,
-    val showHomeScreen: Boolean = false
+    val showHomeScreen: Boolean = false,
+    val isClearingData: Boolean = false,
+    val isOpeningFreshPage: Boolean = false
 )
 
 sealed interface BrowserEffect {
@@ -143,7 +145,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         val isCheckingIp: Boolean = false,
         val activeCookiePreview: CookieSnapshot? = null,
         val showStartupTelegramNotice: Boolean = true,
-        val showHomeScreen: Boolean = false
+        val showHomeScreen: Boolean = false,
+        val isClearingData: Boolean = false,
+        val isOpeningFreshPage: Boolean = false
     )
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -196,7 +200,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             activeCookiePreview = t.activeCookiePreview,
             showStartupTelegramNotice = t.showStartupTelegramNotice,
             darkModeEnabled = persisted.darkModeEnabled,
-            showHomeScreen = t.showHomeScreen
+            showHomeScreen = t.showHomeScreen,
+            isClearingData = t.isClearingData,
+            isOpeningFreshPage = t.isOpeningFreshPage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -374,7 +380,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             delay(7_000L)
             val late = uiState.value
             if (late.isLoading && late.loadProgress <= 25 && late.pageError == null) {
-                _transient.update { it.copy(isSlowLoading = true) }
+                _transient.update { it.copy(isSlowLoading = true, isOpeningFreshPage = false) }
             }
         }
     }
@@ -402,6 +408,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             nativeStealthMode = state.nativeStealthMode,
             proxyEnabled = state.proxyEnabled
         )
+    }
+
+    fun detachWebView(webView: WebView) {
+        if (webViewRef === webView) {
+            webViewRef = null
+        }
     }
 
     private fun syncWarmWebViewConfig(
@@ -637,7 +649,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 isSlowLoading = nextSlow,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
-                pageError = if (clearError) null else cur.pageError
+                pageError = if (clearError) null else cur.pageError,
+                isOpeningFreshPage = if (!isLoading || progress >= 45 || clearError) false else cur.isOpeningFreshPage
             )
         }
     }
@@ -653,6 +666,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 isLoading = false,
                 isSlowLoading = false,
+                isClearingData = false,
+                isOpeningFreshPage = false,
                 pageError = description
             )
         }
@@ -745,6 +760,7 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 pageError = null,
                 isSlowLoading = false,
                 isLoading = false,
+                isOpeningFreshPage = false,
                 showHomeScreen = true
             )
         }
@@ -803,7 +819,9 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 urlInput = "",
                 loadProgress = if (reloadAfter) 12 else 0,
                 isLoading = reloadAfter,
-                showHomeScreen = false
+                showHomeScreen = false,
+                isClearingData = true,
+                isOpeningFreshPage = reloadAfter
             )
         }
         WebViewPrivacyController.clearAllSessionData(
@@ -829,6 +847,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                                 loadProgress = 12,
                                 isLoading = true,
                                 showHomeScreen = false,
+                                isClearingData = false,
+                                isOpeningFreshPage = true,
                                 webViewEpoch = it.webViewEpoch + 1
                             )
                         }
@@ -847,6 +867,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         loadProgress = 12,
                         isLoading = true,
                         showHomeScreen = false,
+                        isClearingData = false,
+                        isOpeningFreshPage = true,
                         webViewEpoch = it.webViewEpoch + 1
                     )
                 }
@@ -860,6 +882,8 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                         isSlowLoading = false,
                         loadProgress = 0,
                         isLoading = false,
+                        isClearingData = false,
+                        isOpeningFreshPage = false,
                         webViewEpoch = it.webViewEpoch + 1
                     )
                 }

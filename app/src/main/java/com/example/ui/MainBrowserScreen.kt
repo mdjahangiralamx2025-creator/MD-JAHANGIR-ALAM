@@ -838,6 +838,7 @@ fun MainBrowserScreen(
                                 webViewInstance = view
                             },
                             onRelease = { view ->
+                                viewModel.detachWebView(view)
                                 WebViewPrivacyController.releaseScriptHandler(view)
                                 view.stopLoading()
                                 view.destroy()
@@ -991,6 +992,46 @@ fun MainBrowserScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if ((uiState.isClearingData || uiState.isOpeningFreshPage) &&
+                        !uiState.showHomeScreen &&
+                        uiState.pageError == null
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(ObsidianBg.copy(alpha = 0.88f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = SurfaceDock),
+                                border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.45f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 3.dp,
+                                        color = CyanPrimary
+                                    )
+                                    Text(
+                                        text = if (uiState.isClearingData) {
+                                            "Clearing all data..."
+                                        } else {
+                                            "Opening fresh session..."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
                             }
                         }
