@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -23,8 +24,10 @@ import com.example.model.DeviceProfileCatalog
 import com.example.model.ParsedCookieSet
 import com.example.model.VirtualIdentity
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class CookieSnapshot(
     val rawCookieHeader: String,
@@ -256,82 +259,250 @@ object WebViewPrivacyController {
         """.trimIndent()
     }
 
-    fun clearAllSessionData(context: Context, webView: WebView?, onDone: () -> Unit) {
+    fun releaseScriptHandler(webView: WebView) {
+        runCatching {
+            scriptHandlers.remove(webView)?.remove()
+            scriptHashes.remove(webView)
+        }
+    }
+
+    fun clearAllSessionData(
+        context: Context,
+        webView: WebView?,
+        wipeDiskFiles: Boolean = true,
+        onDone: () -> Unit
+    ) {
         val appCtx = context.applicationContext
+        val finished = AtomicBoolean(false)
+        val finishOnce = {
+            if (finished.compareAndSet(false, true)) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    onDone()
+                } else {
+                    mainHandler.post(onDone)
+                }
+            }
+        }
+        // Safety fallback so UI never stalls on slow vendor WebView callbacks.
+        mainHandler.postDelayed({ finishOnce() }, 1200L)
+
         mainHandler.post {
-            runCatching {
-                webView?.apply {
-                    stopLoading()
-                    evaluateJavascript(
-                        """
-                        (function(){
-                          try{localStorage.clear();sessionStorage.clear();}catch(e){}
-                          try{if(indexedDB&&indexedDB.databases){indexedDB.databases().then(function(dbs){dbs.forEach(function(d){try{indexedDB.deleteDatabase(d.name);}catch(e){}});});}}catch(e){}
-                          try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}
-                          try{if(window.caches){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});}}catch(e){}
-                        })();
-                        """.trimIndent(),
-                        null
-                    )
-                    clearCache(true)
-                    clearFormData()
-                    clearHistory()
-                    clearSslPreferences()
-                }
-            }
-            runCatching {
-                WebStorage.getInstance().deleteAllData()
-            }
-            Thread {
+            val jsCleanup = """
+                (function(){
+                  try{localStorage.clear();}catch(e){}
+                  try{sessionStorage.clear();}catch(e){}
+                  try{
+                    var cookies = (document.cookie || '').split(';');
+                    for (var i = 0; i < cookies.length; i++) {
+                      var eq = cookies[i].indexOf('=');
+                      var name = (eq > -1 ? cookies[i].substr(0, eq) : cookies[i]).trim();
+                      if (!name) continue;
+                      var host = location.hostname || '';
+                      document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+                      if (host) {
+                        document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=' + host;
+                        var parts = host.split('.');
+                        if (parts.length >= 2) {
+                          document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.' + parts.slice(-2).join('.');
+                        }
+                      }
+                    }
+                  }catch(e){}
+                  try{
+                    if(window.indexedDB && indexedDB.databases){
+                      indexedDB.databases().then(function(dbs){
+                        (dbs || []).forEach(function(d){
+                          try{ if(d && d.name) indexedDB.deleteDatabase(d.name); }catch(e){}
+                        });
+                      }).catch(function(){});
+                    }
+                  }catch(e){}
+                  try{
+                    if(navigator.serviceWorker && navigator.serviceWorker.getRegistrations){
+                      navigator.serviceWorker.getRegistrations().then(function(rs){
+                        (rs || []).forEach(function(r){ try{ r.unregister(); }catch(e){} });
+                      }).catch(function(){});
+                    }
+                  }catch(e){}
+                  try{
+                    if(window.caches && caches.keys){
+                      caches.keys().then(function(ks){
+                        (ks || []).forEach(function(k){ try{ caches.delete(k); }catch(e){} });
+                      }).catch(function(){});
+                    }
+                  }catch(e){}
+                  return 'ok';
+                })();
+            """.trimIndent()
+
+            val runFinalCleanup: () -> Unit = {
                 runCatching {
-                    val db = WebViewDatabase.getInstance(appCtx)
-                    db.clearHttpAuthUsernamePassword()
-                    @Suppress("DEPRECATION")
-                    db.clearFormData()
+                    webView?.apply {
+                        stopLoading()
+                        loadUrl("about:blank")
+                        clearCache(true)
+                        clearFormData()
+                        clearHistory()
+                        clearSslPreferences()
+                        clearMatches()
+                    }
                 }
-            }.start()
-            val cookieManager = CookieManager.getInstance()
-            val preservedLangCookies = readPreservedLanguageCookies(cookieManager)
-            cookieManager.removeSessionCookies(null)
-            cookieManager.removeAllCookies {
-                restorePreservedLanguageCookies(cookieManager, preservedLangCookies)
-                onDone()
-                Thread { runCatching { cookieManager.flush() } }.start()
+                if (webView != null) {
+                    releaseScriptHandler(webView)
+                }
+                runCatching { WebStorage.getInstance().deleteAllData() }
+                runCatching { GeolocationPermissions.getInstance().clearAll() }
+
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeSessionCookies {
+                    cookieManager.removeAllCookies {
+                        Thread {
+                            runCatching { cookieManager.flush() }
+                            runCatching {
+                                val db = WebViewDatabase.getInstance(appCtx)
+                                db.clearHttpAuthUsernamePassword()
+                                @Suppress("DEPRECATION")
+                                db.clearFormData()
+                            }
+                            if (wipeDiskFiles) {
+                                // Brief pause lets renderer flush pending deletions before disk sweep.
+                                runCatching { Thread.sleep(160L) }
+                                clearWebViewDiskData(appCtx)
+                                runCatching {
+                                    mainHandler.post {
+                                        runCatching { WebStorage.getInstance().deleteAllData() }
+                                        runCatching { cookieManager.removeAllCookies(null) }
+                                        finishOnce()
+                                    }
+                                }.onFailure { finishOnce() }
+                            } else {
+                                finishOnce()
+                            }
+                        }.start()
+                    }
+                }
+            }
+
+            if (webView != null) {
+                var jsDone = false
+                val proceed = {
+                    if (!jsDone) {
+                        jsDone = true
+                        runFinalCleanup()
+                    }
+                }
+                mainHandler.postDelayed({ proceed() }, 280L)
+                val dispatched = runCatching {
+                    webView.stopLoading()
+                    webView.evaluateJavascript(jsCleanup) {
+                        proceed()
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!dispatched) {
+                    proceed()
+                }
+            } else {
+                runFinalCleanup()
             }
         }
     }
 
-    private val languageCookieKeys = setOf("lang", "ig_lang", "locale")
+    private fun clearWebViewDiskData(appCtx: Context) {
+        // Clear app HTTP/WebView/code caches (never touches filesDir or DataStore prefs).
+        clearDirectoryContents(appCtx.cacheDir)
+        clearDirectoryContents(appCtx.codeCacheDir)
+        appCtx.externalCacheDir?.let { clearDirectoryContents(it) }
 
-    private fun readPreservedLanguageCookies(cm: CookieManager): List<Pair<String, String>> {
-        val origins = listOf(
-            "https://www.instagram.com/" to ".instagram.com",
-            "https://www.facebook.com/" to ".facebook.com"
+        val targetNames = listOf(
+            "Cache",
+            "Code Cache",
+            "GPUCache",
+            "DawnCache",
+            "DawnGraphiteCache",
+            "DawnWebGPUCache",
+            "GrShaderCache",
+            "ShaderCache",
+            "Local Storage",
+            "Session Storage",
+            "IndexedDB",
+            "Service Worker",
+            "blob_storage",
+            "File System",
+            "WebStorage",
+            "shared_proto_db",
+            "databases",
+            "Local Extension Settings",
+            "AutofillStrikeDatabase",
+            "Session",
+            "Sessions",
+            "Web Data",
+            "Web Data-journal",
+            "History",
+            "History-journal",
+            "Favicons",
+            "Favicons-journal",
+            "Visited Links",
+            "Network Persistent State",
+            "TransportSecurity",
+            "Reporting and NEL",
+            "Reporting and NEL-journal",
+            "SharedStorage",
+            "SharedStorage-wal",
+            "Trust Tokens",
+            "Trust Tokens-journal",
+            "Top Sites",
+            "Top Sites-journal",
+            "Shortcuts",
+            "Shortcuts-journal",
+            "Login Data",
+            "Login Data-journal",
+            "MediaDeviceSalts",
+            "MediaDeviceSalts-journal"
         )
-        val saved = mutableListOf<Pair<String, String>>()
-        origins.forEach { (origin, domain) ->
-            val raw = runCatching { cm.getCookie(origin).orEmpty() }.getOrDefault("")
-            raw.split(";").forEach { part ->
-                val trimmed = part.trim()
-                val eq = trimmed.indexOf('=')
-                if (eq > 0) {
-                    val key = trimmed.substring(0, eq).trim()
-                    val value = trimmed.substring(eq + 1).replace(";", "").replace("\r", "").replace("\n", "").trim()
-                    if (key.lowercase(Locale.US) in languageCookieKeys && value.isNotBlank()) {
-                        saved.add(origin to "$key=$value; Domain=$domain; Path=/; Secure")
+
+        val webViewRoots = listOf(
+            File(appCtx.dataDir, "app_webview"),
+            File(appCtx.dataDir, "app_webview/Default"),
+            runCatching { appCtx.getDir("webview", Context.MODE_PRIVATE) }.getOrNull(),
+            runCatching {
+                File(appCtx.getDir("webview", Context.MODE_PRIVATE), "Default")
+            }.getOrNull()
+        ).filterNotNull().distinctBy { it.absolutePath }
+
+        webViewRoots.forEach { root ->
+            if (!root.exists() || !root.isDirectory) return@forEach
+            targetNames.forEach { name ->
+                val f = File(root, name)
+                if (f.exists()) {
+                    runCatching {
+                        if (f.isDirectory) {
+                            f.deleteRecursively()
+                        } else {
+                            f.delete()
+                        }
                     }
                 }
             }
         }
-        return saved
+
+        // Remove legacy Android WebView SQLite files only (never touch app DBs/DataStore).
+        listOf("webview.db", "webview.db-journal", "webviewCache.db", "webviewCache.db-journal")
+            .forEach { dbName ->
+                runCatching { appCtx.deleteDatabase(dbName) }
+            }
     }
 
-    private fun restorePreservedLanguageCookies(cm: CookieManager, cookies: List<Pair<String, String>>) {
-        if (cookies.isEmpty()) return
-        runCatching {
-            cm.setAcceptCookie(true)
-            cookies.forEach { (origin, cookieHeader) ->
-                cm.setCookie(origin, cookieHeader)
+    private fun clearDirectoryContents(dir: File?) {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return
+        val children = dir.listFiles() ?: return
+        children.forEach { child ->
+            runCatching {
+                if (child.isDirectory) {
+                    child.deleteRecursively()
+                } else {
+                    child.delete()
+                }
             }
         }
     }

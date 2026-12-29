@@ -806,7 +806,12 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                 showHomeScreen = false
             )
         }
-        WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
+        WebViewPrivacyController.clearAllSessionData(
+            context = getApplication(),
+            webView = wv,
+            wipeDiskFiles = true
+        ) {
+            webViewRef = null
             if (reloadAfter) {
                 val shouldRotateProxy = state.autoRotateProxyOnDelete &&
                     state.proxyEnabled &&
@@ -815,46 +820,50 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
                     val pool = state.proxies.filterNot { it.id == state.activeProxy?.id }.ifEmpty { state.proxies }
                     val nextProxy = pool.random()
                     verifyAndActivateProxyItem(nextProxy, addToSaved = false) {
-                        val activeWv = webViewRef
-                        if (activeWv != null) {
-                            activeWv.stopLoading()
-                            activeWv.loadUrl(cleanTarget)
+                        _transient.update {
+                            it.copy(
+                                currentUrl = cleanTarget,
+                                urlInput = "",
+                                pageError = null,
+                                isSlowLoading = false,
+                                loadProgress = 12,
+                                isLoading = true,
+                                showHomeScreen = false,
+                                webViewEpoch = it.webViewEpoch + 1
+                            )
                         }
+                        restartLoadingWatchdog()
+                        _effects.tryEmit(BrowserEffect.ShowTopStatus("All Data Cleared • Fresh Session"))
                     }
                     return@clearAllSessionData
                 }
 
-                val activeWv = webViewRef
-                if (activeWv != null) {
-                    activeWv.setNetworkAvailable(true)
-                    syncWarmWebViewConfig(
-                        webView = activeWv,
-                        profile = state.selectedDevice,
-                        identity = nextIdentity,
-                        desktopMode = state.desktopMode,
-                        shieldEnabled = state.fingerprintShield,
-                        softwareRenderMode = state.softwareRenderMode,
-                        nativeStealthMode = state.nativeStealthMode,
-                        proxyEnabled = state.proxyEnabled
+                _transient.update {
+                    it.copy(
+                        currentUrl = cleanTarget,
+                        urlInput = "",
+                        pageError = null,
+                        isSlowLoading = false,
+                        loadProgress = 12,
+                        isLoading = true,
+                        showHomeScreen = false,
+                        webViewEpoch = it.webViewEpoch + 1
                     )
-                    activeWv.stopLoading()
-                    activeWv.loadUrl(cleanTarget)
-                    restartLoadingWatchdog()
-                } else {
-                    _transient.update {
-                        it.copy(
-                            currentUrl = cleanTarget,
-                            urlInput = "",
-                            pageError = null,
-                            isSlowLoading = false,
-                            loadProgress = 12,
-                            isLoading = true,
-                            webViewEpoch = it.webViewEpoch + 1
-                        )
-                    }
-                    restartLoadingWatchdog()
                 }
+                restartLoadingWatchdog()
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("All Data Cleared • Fresh Session"))
                 refreshExitIpSilently(delayMs = 800L)
+            } else {
+                _transient.update {
+                    it.copy(
+                        pageError = null,
+                        isSlowLoading = false,
+                        loadProgress = 0,
+                        isLoading = false,
+                        webViewEpoch = it.webViewEpoch + 1
+                    )
+                }
+                _effects.tryEmit(BrowserEffect.ShowTopStatus("All Data Cleared • Fresh Session"))
             }
         }
     }
@@ -1402,7 +1411,11 @@ class JzBrowserViewModel(application: Application) : AndroidViewModel(applicatio
         hasRedirectedThisSession = false
         val wv = webViewRef
         val currentUrlSnapshot = uiState.value.currentUrl
-        WebViewPrivacyController.clearAllSessionData(getApplication(), wv) {
+        WebViewPrivacyController.clearAllSessionData(
+            context = getApplication(),
+            webView = wv,
+            wipeDiskFiles = false
+        ) {
             WebViewPrivacyController.injectCookiesUniversal(
                 parsed = parsed,
                 targetChoice = targetSite,

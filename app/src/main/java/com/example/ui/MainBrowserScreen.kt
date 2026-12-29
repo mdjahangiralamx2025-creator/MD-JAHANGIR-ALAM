@@ -838,6 +838,7 @@ fun MainBrowserScreen(
                                 webViewInstance = view
                             },
                             onRelease = { view ->
+                                WebViewPrivacyController.releaseScriptHandler(view)
                                 view.stopLoading()
                                 view.destroy()
                             }
